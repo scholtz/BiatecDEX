@@ -493,6 +493,10 @@ watch(
   () => authStore.account,
   (account) => {
     if (!account) {
+      // Cancel a load still in flight, or it would write the old account's holdings back.
+      loadToken.value++
+      loadInFlight = false
+      reloadAfterCurrent = false
       state.assets = []
       state.error = ''
       selectedFromAssetCode.value = null
@@ -735,7 +739,7 @@ onUnmounted(() => {
                   >
                 </template>
                 <template #body="{ data }">
-                  <span class="text-right block" :title="data.baseAmountRaw.toLocaleString()">{{
+                  <span class="text-right block" :title="data.baseAmountRaw?.toLocaleString()">{{
                     data.amountLabel
                   }}</span>
                 </template>

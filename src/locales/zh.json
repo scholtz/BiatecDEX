@@ -1,5 +1,6 @@
 {
   "common": {
+    "assetDecimalsUnknown": "尚未能从区块链加载 {asset} 的小数位数，因此无法安全计算金额。请稍后再试。",
     "languages": {
       "en": "英语",
       "sk": "斯洛伐克语",

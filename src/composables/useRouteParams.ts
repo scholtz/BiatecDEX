@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router'
 import algosdk from 'algosdk'
 import { useAppStore } from '@/stores/app'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
-import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
+import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import type { IAsset } from '@/interface/IAsset'
 import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
@@ -63,7 +63,7 @@ export function useRouteParams() {
       // Exact/case-insensitive code match, including asa-<id>/asa<id> slugs of
       // already-registered custom assets.
       let asset = AssetsService.getAsset(code, network)
-      if (hasKnownDecimals(asset)) return asset
+      if (asset && hasKnownDecimals(asset)) return asset
 
       // An asa-<id> slug for an asset not (yet) registered on this device, or a
       // placeholder registered without decimals (trade reporter down, #108): fetch its
@@ -73,12 +73,18 @@ export function useRouteParams() {
       const idMatch = /^asa-?(\d+)$/i.exec(code.trim())
       const lookupId = asset ? Number(asset.assetId) : idMatch ? Number(idMatch[1]) : null
       if (lookupId !== null) {
-        const algod = new algosdk.Algodv2(
-          store.state.algodToken ?? '',
-          store.state.algodHost,
-          store.state.algodPort
-        )
-        const params = (await fetchAlgodAssetParamsCached(network, algod, [lookupId])).get(lookupId)
+        let params: AlgodAssetParams | undefined
+        try {
+          const algod = new algosdk.Algodv2(
+            store.state.algodToken ?? '',
+            store.state.algodHost,
+            store.state.algodPort
+          )
+          // Uncached on purpose: an interactive navigation retries algod every time.
+          params = (await fetchAlgodAssetParams(algod, [lookupId])).get(lookupId)
+        } catch (e) {
+          console.error(`Failed to load asset ${lookupId} from algod (${network})`, e)
+        }
         if (params) {
           return AssetsService.ensureCustomAsset({
             assetId: lookupId,
@@ -88,9 +94,8 @@ export function useRouteParams() {
             decimals: params.decimals
           })
         }
-        console.error(`Failed to load asset ${lookupId} from algod (${network})`)
-        // A placeholder still resolves the route; without algod no transaction can be
-        // built anyway, and the next successful lookup corrects it.
+        // A placeholder still resolves the route (the order and deposit forms refuse an
+        // asset with decimalsUnknown), and the next successful lookup corrects it.
         return asset ?? null
       }
 

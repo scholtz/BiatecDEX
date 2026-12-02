@@ -26,7 +26,8 @@ export interface TraderDashboardComputed {
       usdPriceLabel: string
       usdValueLabel: string
       usdValueRaw: number
-      baseAmountRaw: number
+      /** null when the decimals are unknown (no guessed-scale number anywhere) */
+      baseAmountRaw: number | null
       isFrom: boolean
     }[]
   >
@@ -71,7 +72,7 @@ export function useTraderDashboardComputed(
           usdPriceLabel: formatUsd(row.usdPrice),
           usdValueLabel: formatUsd(row.usdValue),
           usdValueRaw,
-          baseAmountRaw: base,
+          baseAmountRaw: row.decimalsUnknown ? null : base,
           isFrom: selectedFromAssetCode.value === (row.code ?? '')
         }
       })

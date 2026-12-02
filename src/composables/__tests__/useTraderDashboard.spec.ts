@@ -40,6 +40,8 @@ describe('useTraderDashboardComputed', () => {
       ref(null)
     )
     expect(assetRows.value[0]!.amountLabel).toBe('—')
+    // no guessed-scale number in the tooltip either
+    expect(assetRows.value[0]!.baseAmountRaw).toBeNull()
     expect(assetRows.value[1]!.amountLabel).not.toBe('—')
   })
 

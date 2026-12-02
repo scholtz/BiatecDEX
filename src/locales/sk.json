@@ -1,5 +1,6 @@
 {
   "common": {
+    "assetDecimalsUnknown": "Počet desatinných miest aktíva {asset} sa zatiaľ nepodarilo načítať z blockchainu, preto nie je možné bezpečne vypočítať sumy. Skúste to prosím o chvíľu znova.",
     "languages": {
       "en": "Angličtina",
       "sk": "Slovenčina",

@@ -1,5 +1,6 @@
 {
   "common": {
+    "assetDecimalsUnknown": "The decimals of {asset} could not be loaded from the blockchain yet, so amounts cannot be calculated safely. Please try again in a moment.",
     "languages": {
       "en": "English",
       "sk": "Slovak",

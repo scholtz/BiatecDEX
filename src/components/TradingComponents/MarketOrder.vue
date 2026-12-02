@@ -153,6 +153,20 @@ const executeClick = async (type: 'buy' | 'sell') => {
       return
     }
 
+    // A placeholder asset whose decimals could not be read (#108) would scale every
+    // amount wrongly: refuse to build the order until they are known.
+    const unknownSide = [store.state.pair.asset, store.state.pair.currency].find(
+      (a) => a.decimalsUnknown === true
+    )
+    if (unknownSide) {
+      toast.add({
+        severity: 'error',
+        detail: t('common.assetDecimalsUnknown', { asset: unknownSide.name }),
+        life: 8000
+      })
+      return
+    }
+
     if (store.state.quantity <= 0) {
       toast.add({
         severity: 'error',

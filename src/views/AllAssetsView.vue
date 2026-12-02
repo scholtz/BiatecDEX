@@ -441,15 +441,17 @@ const mapAssetStatToRow = (stat: AssetStat): AssetRow | null => {
   // Register with AssetsService so the asset/currency selectors on the trade and
   // liquidity screens (AssetInfo.vue) list every asset that actually has live
   // pools here, not just the hand-curated catalog. A no-op when already known.
-  const asset =
-    assetCatalogById.value.get(assetId) ??
-    AssetsService.ensureCustomAsset({
-      assetId,
-      network: store.state.env,
-      name: stat.assetName ?? undefined,
-      unitName: stat.unitName ?? undefined,
-      decimals: stat.decimals ?? undefined
-    })
+  // A decimals placeholder is corrected with the reporter's decimals here.
+  const catalogAsset = assetCatalogById.value.get(assetId)
+  const asset = hasKnownDecimals(catalogAsset)
+    ? catalogAsset
+    : AssetsService.ensureCustomAsset({
+        assetId,
+        network: store.state.env,
+        name: stat.assetName ?? undefined,
+        unitName: stat.unitName ?? undefined,
+        decimals: stat.decimals ?? undefined
+      })
   const decimals = stat.decimals ?? asset?.decimals ?? 0
   // Prefer the curated catalog name over the server-reported one: the native
   // asset (id 0) has no real on-chain params, so the backend reports the same
@@ -497,7 +499,8 @@ const loadAssetStatsFromApi = async (): Promise<boolean> => {
 
     const missingAssetInputs: CustomAssetInput[] = []
     for (const stat of stats) {
-      if (stat.assetId === undefined || assetCatalogById.value.has(stat.assetId)) continue
+      if (stat.assetId === undefined) continue
+      if (hasKnownDecimals(assetCatalogById.value.get(stat.assetId))) continue
       missingAssetInputs.push({
         assetId: stat.assetId,
         network: store.state.env,
@@ -907,34 +910,24 @@ const loadAllAssets = async (showLoading = true) => {
         decimals: meta.decimals
       })
     }
-    // assetCatalogById recomputes synchronously on next access once the batch
-    // call above bumps AssetsService.customAssetsVersion, so the lookups below
-    // already see everything just registered - no need to also track the
-    // batch's own return value.
-    AssetsService.ensureCustomAssets(missingAssetInputs)
+    // The batch's own results are used per row below (they also cover an id-0 native
+    // asset registered for a network without a curated ALGO entry, which the
+    // env-filtered assetCatalogById would miss), so the loop never calls
+    // ensureCustomAsset (O(catalog) each) once per asset.
+    const registeredById = new Map(
+      AssetsService.ensureCustomAssets(missingAssetInputs).map((a) => [Number(a.assetId), a])
+    )
 
     for (const [assetId, data] of assetDataMap.entries()) {
       const valuation = valuationMap.get(assetId)
-      // Register with AssetsService so the asset/currency selectors on the trade
-      // and liquidity screens list every asset that actually has a live pool here
-      // (this is the on-chain fallback path, used when the asset-stat REST/SignalR
-      // path above is unavailable). A no-op when already known. Falls through to
-      // ensureCustomAsset directly (not just the env-filtered assetCatalogById
-      // map) for the rare case of an id-0 native asset reused across networks
-      // (see ensureCustomAssets' algoAsset handling) on a network with no
-      // curated ALGO entry of its own.
+      // Every asset with a live pool is registered (batch above) so the selectors on the
+      // trade and liquidity screens list it; a decimals placeholder was corrected there
+      // when the reporter or algod knew the decimals.
       const meta = metaOf(assetId)
       const catalogAsset = assetCatalogById.value.get(assetId)
-      // A placeholder registered without decimals is corrected by ensureCustomAsset below.
       const asset = hasKnownDecimals(catalogAsset)
         ? catalogAsset
-        : AssetsService.ensureCustomAsset({
-            assetId,
-            network: store.state.env,
-            name: meta.name ?? undefined,
-            unitName: meta.unitName ?? undefined,
-            decimals: meta.decimals
-          })
+        : (registeredById.get(assetId) ?? catalogAsset)
 
       // Get asset information from catalog or valuation/algod or fallback
       const decimals = asset?.decimals ?? meta.decimals ?? 0

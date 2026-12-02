@@ -1,5 +1,6 @@
 {
   "common": {
+    "assetDecimalsUnknown": "Nie udało się jeszcze pobrać z blockchaina liczby miejsc dziesiętnych {asset}, więc kwot nie można bezpiecznie obliczyć. Spróbuj ponownie za chwilę.",
     "languages": {
       "en": "Angielski",
       "sk": "Słowacki",
