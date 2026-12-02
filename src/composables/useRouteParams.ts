@@ -2,7 +2,8 @@ import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import algosdk from 'algosdk'
 import { useAppStore } from '@/stores/app'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
+import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
 import type { IAsset } from '@/interface/IAsset'
 import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
@@ -62,36 +63,35 @@ export function useRouteParams() {
       // Exact/case-insensitive code match, including asa-<id>/asa<id> slugs of
       // already-registered custom assets.
       let asset = AssetsService.getAsset(code, network)
-      if (asset) return asset
+      if (hasKnownDecimals(asset)) return asset
 
-      // An asa-<id> slug for an asset not (yet) registered on this device: fetch
-      // its params from the routed network's algod and register it, so bookmarked
-      // and shared liquidity URLs work on a fresh browser.
+      // An asa-<id> slug for an asset not (yet) registered on this device, or a
+      // placeholder registered without decimals (trade reporter down, #108): fetch its
+      // params from the routed network's algod and register them, so bookmarked and
+      // shared liquidity URLs work on a fresh browser and amounts are never scaled
+      // with a guessed 0 decimals.
       const idMatch = /^asa-?(\d+)$/i.exec(code.trim())
-      if (idMatch) {
-        const assetId = Number(idMatch[1])
-        try {
-          const algod = new algosdk.Algodv2(
-            store.state.algodToken ?? '',
-            store.state.algodHost,
-            store.state.algodPort
-          )
-          const info = await withTimeout(
-            algod.getAssetByID(assetId).do(),
-            5000,
-            `Timed out loading asset ${assetId} from algod`
-          )
+      const lookupId = asset ? Number(asset.assetId) : idMatch ? Number(idMatch[1]) : null
+      if (lookupId !== null) {
+        const algod = new algosdk.Algodv2(
+          store.state.algodToken ?? '',
+          store.state.algodHost,
+          store.state.algodPort
+        )
+        const params = (await fetchAlgodAssetParamsCached(network, algod, [lookupId])).get(lookupId)
+        if (params) {
           return AssetsService.ensureCustomAsset({
-            assetId,
+            assetId: lookupId,
             network,
-            name: info.params?.name,
-            unitName: info.params?.unitName,
-            decimals: Number(info.params?.decimals ?? 0)
+            name: params.name,
+            unitName: params.unitName,
+            decimals: params.decimals
           })
-        } catch (e) {
-          console.error(`Failed to load asset ${assetId} from algod (${network})`, e)
-          return null
         }
+        console.error(`Failed to load asset ${lookupId} from algod (${network})`)
+        // A placeholder still resolves the route; without algod no transaction can be
+        // built anyway, and the next successful lookup corrects it.
+        return asset ?? null
       }
 
       const allAssets = AssetsService.getAssets()

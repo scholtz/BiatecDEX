@@ -5,7 +5,7 @@ import { useAppStore } from '@/stores/app'
 import * as tradeApi from '@/service/tradeApi'
 import * as clammPkg from 'biatec-concentrated-liquidity-amm'
 import type { Pool } from '@/api/models'
-import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
 import { AssetsService } from '@/service/AssetsService'
 import type { FullConfig } from 'biatec-concentrated-liquidity-amm'
 
@@ -17,7 +17,7 @@ vi.mock('@/scripts/algo/getAlgodClient', () => ({
   default: () => ({ mockAlgod: true })
 }))
 vi.mock('@/service/tradeApi')
-vi.mock('@/scripts/algo/algodAssetParams', () => ({ fetchAlgodAssetParams: vi.fn() }))
+vi.mock('@/scripts/algo/algodAssetParams', () => ({ fetchAlgodAssetParamsCached: vi.fn() }))
 vi.mock('biatec-concentrated-liquidity-amm', () => ({
   getPools: vi.fn()
 }))
@@ -130,7 +130,7 @@ describe('usePoolPairs', () => {
     vi.mocked(tradeApi.isTradeApiConfigured).mockReturnValue(true)
     vi.mocked(tradeApi.fetchBiatecPools).mockRejectedValue(new Error('reporter down'))
     vi.mocked(clammPkg.getPools).mockResolvedValue([fullConfig(7, 0, 987654321)])
-    vi.mocked(fetchAlgodAssetParams).mockResolvedValue(
+    vi.mocked(fetchAlgodAssetParamsCached).mockResolvedValue(
       new Map([[987654321, { name: 'Fresh Token', unitName: 'FRSH', decimals: 4 }]])
     )
     const ensure = vi.spyOn(AssetsService, 'ensureCustomAssets')
@@ -143,7 +143,7 @@ describe('usePoolPairs', () => {
 
     expect(result.hasPair(0, 987654321)).toBe(true)
     // ALGO is always known; only the unknown asset is looked up
-    expect(vi.mocked(fetchAlgodAssetParams).mock.calls[0]![1]).toEqual([987654321])
+    expect(vi.mocked(fetchAlgodAssetParamsCached).mock.calls[0]![2]).toEqual([987654321])
     expect(ensure).toHaveBeenCalledWith([
       { assetId: 987654321, network, name: 'Fresh Token', unitName: 'FRSH', decimals: 4 }
     ])
@@ -156,7 +156,7 @@ describe('usePoolPairs', () => {
     mockStoreFor(network)
     vi.mocked(tradeApi.isTradeApiConfigured).mockReturnValue(false)
     vi.mocked(clammPkg.getPools).mockResolvedValue([fullConfig(8, 0, 987654322)])
-    vi.mocked(fetchAlgodAssetParams).mockResolvedValue(new Map())
+    vi.mocked(fetchAlgodAssetParamsCached).mockResolvedValue(new Map())
     const ensure = vi.spyOn(AssetsService, 'ensureCustomAssets')
 
     const result = scope.run(() => usePoolPairs())!

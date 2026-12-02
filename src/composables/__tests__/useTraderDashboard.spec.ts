@@ -25,6 +25,24 @@ describe('useTraderDashboardComputed', () => {
     expect(assetRows.value).toHaveLength(2)
   })
 
+  // #108: with the trade reporter down and algod failing for an asset, its decimals are
+  // unknown - the balance is shown as unavailable, never scaled with a guessed 0.
+  it('shows the balance as unavailable when the decimals are unknown', () => {
+    const assetsRef = ref<DashboardAsset[]>([
+      asset({ assetId: 1, decimals: 0, decimalsUnknown: true }),
+      asset({ assetId: 2 })
+    ])
+    const { assetRows } = useTraderDashboardComputed(
+      assetsRef,
+      ref(null),
+      ref('en'),
+      () => 'N/A',
+      ref(null)
+    )
+    expect(assetRows.value[0]!.amountLabel).toBe('—')
+    expect(assetRows.value[1]!.amountLabel).not.toBe('—')
+  })
+
   it('only shows assets in the pair filter set (existing-pair rule)', () => {
     const assetsRef = ref<DashboardAsset[]>([
       asset({ assetId: 1 }),

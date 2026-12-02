@@ -25,13 +25,14 @@ const instance: AxiosInstance = axios.create({
   timeout: TRADE_API_TIMEOUT_MS
 })
 
-const originOf = (config: AxiosRequestConfig): string | null => {
+const urlOf = (config: AxiosRequestConfig): URL | null => {
   try {
-    return new URL(config.url ?? '', config.baseURL ?? undefined).origin
+    return new URL(config.url ?? '', config.baseURL ?? undefined)
   } catch {
     return null
   }
 }
+const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.origin ?? null
 
 const withDeadline = <T>(promise: Promise<T>, ms: number): Promise<T> =>
   new Promise<T>((resolve, reject) => {
@@ -72,10 +73,13 @@ instance.interceptors.response.use(
     if (origin) tradeApiBreaker.recordSuccess(origin)
     return response
   },
+  // `unknown`: a rejected request carries an untyped reason; it is narrowed below and
+  // passed on unchanged.
   (error: unknown) => {
     if (axios.isAxiosError(error) && error.config) {
-      const origin = originOf(error.config)
-      if (origin && isTradeApiOutage(error)) tradeApiBreaker.recordFailure(origin)
+      const url = urlOf(error.config)
+      const origin = url?.origin ?? null
+      if (origin && isTradeApiOutage(error)) tradeApiBreaker.recordFailure(origin, url?.pathname)
       // Any other HTTP answer (404, 401, ...) proves the reporter is reachable: close the
       // breaker, or a probe answered with a 4xx would keep it half-open.
       else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)

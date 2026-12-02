@@ -34,7 +34,7 @@ import {
   type AppPoolInfo
 } from 'biatec-concentrated-liquidity-amm'
 import { getDummySigner } from '@/scripts/algo/getDummySigner'
-import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { fetchAlgodAssetParamsCached, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { mapWithConcurrency } from '@/scripts/common/mapWithConcurrency'
 import { isExploreAssetVisible } from '@/scripts/asset/minTvl'
 import { computeWeightedPeriods } from '@/components/LiquidityComponents/weightedPeriods'
@@ -842,7 +842,7 @@ const loadAllAssets = async (showLoading = true) => {
     )
     if (needAlgod.length > 0) {
       try {
-        const found = await fetchAlgodAssetParams(algod, needAlgod)
+        const found = await fetchAlgodAssetParamsCached(store.state.env, algod, needAlgod)
         found.forEach((params, id) => algodParams.set(id, params))
       } catch (paramsError) {
         console.error('Error fetching asset params from algod:', paramsError)

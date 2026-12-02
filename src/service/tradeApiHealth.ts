@@ -26,6 +26,8 @@ export class TradeApiUnavailableError extends Error {
  * running reporter (404, 429 rate limit, a 500 of one endpoint), and never for the
  * breaker's own fast-fail (counting that would extend the cooldown forever).
  */
+// `unknown`: axios rejections (and anything thrown in an interceptor) are untyped; this
+// narrows them.
 export const isTradeApiOutage = (error: unknown): boolean => {
   if (error instanceof TradeApiUnavailableError) return false
   if (!isAxiosError(error)) return false
@@ -38,7 +40,8 @@ export interface TradeApiBreaker {
   /** Whether a request to `key` may be sent now (claims the probe slot when half-open). */
   tryAcquire(key: string): boolean
   recordSuccess(key: string): void
-  recordFailure(key: string): void
+  /** `endpoint` (URL path): the breaker opens only once different endpoints failed. */
+  recordFailure(key: string, endpoint?: string): void
   /** Whether `key` is currently considered down (cooldown running or awaiting a probe). */
   isOpen(key: string): boolean
 }
@@ -46,6 +49,8 @@ export interface TradeApiBreaker {
 interface BreakerEntry {
   /** consecutive outage failures; the breaker opens at `failureThreshold` */
   failures: number
+  /** endpoints among those failures: one slow endpoint alone is not an outage */
+  endpoints: Set<string>
   openUntil: number
   probeStartedAt: number | null
 }
@@ -60,8 +65,13 @@ export const createTradeApiBreaker = (
 ): TradeApiBreaker => {
   const cooldownMs = options.cooldownMs ?? 30_000
   // One lost request is not an outage; a hanging reporter fails every parallel request
-  // of a page load at once, so the second consecutive failure opens the breaker.
+  // of a page load at once, so the second consecutive failure - of a different endpoint
+  // (one slow endpoint on a slow link is not an outage) - opens the breaker.
   const failureThreshold = Math.max(1, options.failureThreshold ?? 2)
+  const tripped = (entry: BreakerEntry | undefined): boolean =>
+    !!entry &&
+    entry.failures >= failureThreshold &&
+    (failureThreshold === 1 || entry.endpoints.size >= 2)
   // Longest a probe may legitimately run (asset-stat's 30 s deadline + the 5 s ARC-14
   // token deadline) before its slot is handed to another request.
   const probeTimeoutMs = options.probeTimeoutMs ?? 40_000
@@ -71,7 +81,7 @@ export const createTradeApiBreaker = (
   return {
     tryAcquire(key) {
       const entry = entries.get(key)
-      if (!entry || entry.failures < failureThreshold) return true
+      if (!entry || !tripped(entry)) return true
       const t = now()
       if (t < entry.openUntil) return false
       // Half-open: one probe at a time. A probe that never reported back (should not
@@ -83,12 +93,19 @@ export const createTradeApiBreaker = (
     recordSuccess(key) {
       entries.delete(key)
     },
-    recordFailure(key) {
-      const failures = (entries.get(key)?.failures ?? 0) + 1
-      entries.set(key, { failures, openUntil: now() + cooldownMs, probeStartedAt: null })
+    recordFailure(key, endpoint = '') {
+      const previous = entries.get(key)
+      const endpoints = new Set(previous?.endpoints ?? [])
+      endpoints.add(endpoint)
+      entries.set(key, {
+        failures: (previous?.failures ?? 0) + 1,
+        endpoints,
+        openUntil: now() + cooldownMs,
+        probeStartedAt: null
+      })
     },
     isOpen(key) {
-      return (entries.get(key)?.failures ?? 0) >= failureThreshold
+      return tripped(entries.get(key))
     }
   }
 }

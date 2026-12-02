@@ -440,7 +440,7 @@ production, otherwise the Biatec chart shows the asset's USD price. A USD-stable
 
 Trading must work while AVMTradeReporter hangs / refuses / 5xx / answers empty. `api/axios-instance.ts` puts a
 deadline on every reporter request (12 s, pool list / asset-stat 30 s, ARC-14 token 5 s) and a per-network circuit
-breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 failures -> 30 s fast-fail with
+breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 failures of different endpoints -> 30 s fast-fail with
 `TradeApiUnavailableError`, then one probe; any HTTP answer closes it). Fall back on ANY
 throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset params from algod
 (`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).

@@ -1,5 +1,9 @@
 import type algosdk from 'algosdk'
 import { mapWithConcurrency } from '@/scripts/common/mapWithConcurrency'
+import { withTimeout } from '@/scripts/common/withTimeout'
+
+/** A lookup algod does not answer in time counts as failed (callers block on the result). */
+export const ALGOD_LOOKUP_TIMEOUT_MS = 8_000
 
 export interface AlgodAssetParams {
   name: string | undefined
@@ -11,11 +15,11 @@ const ALGO_PARAMS: AlgodAssetParams = { name: 'Algorand', unitName: 'ALGO', deci
 
 const paramsCache = new Map<string, AlgodAssetParams>()
 const failedAt = new Map<string, number>()
-const FAILED_RETRY_MS = 5 * 60_000
+const FAILED_RETRY_MS = 30_000
 
 /**
  * `fetchAlgodAssetParams` for pollers: answers are cached for the session per network
- * (asset params never change), and an id whose lookup failed is not retried for 5 minutes.
+ * (asset params never change), and an id whose lookup failed is not retried for 30 s.
  */
 export const fetchAlgodAssetParamsCached = async (
   network: string,
@@ -63,7 +67,11 @@ export const fetchAlgodAssetParams = async (
   if (unique.includes(0)) out.set(0, ALGO_PARAMS)
   const lookups = unique.filter((id) => id !== 0)
   const settled = await mapWithConcurrency(lookups, options.concurrency ?? 8, async (id) => {
-    const info = (await algod.getAssetByID(id).do()) as {
+    const info = (await withTimeout(
+      algod.getAssetByID(id).do(),
+      ALGOD_LOOKUP_TIMEOUT_MS,
+      `Timed out loading asset ${id} from algod`
+    )) as {
       params?: { name?: string; unitName?: string; decimals?: number | bigint }
     }
     return info?.params

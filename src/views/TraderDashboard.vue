@@ -72,6 +72,7 @@ const formatUsd = (value?: number) => {
 const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
 let loadInFlight = false
+let reloadAfterCurrent = false
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -274,7 +275,11 @@ const loadAccountAssets = async (showLoading = true) => {
   // A background poll never cancels a load still running: with a slow (or hanging) trade
   // reporter a load can outlast the 10 s poll, and replacing it each time meant it never
   // finished (and the first load's skeleton never cleared).
-  if (!showLoading && loadInFlight) return
+  if (!showLoading && loadInFlight) {
+    // ...but a refresh asked for meanwhile (e.g. after a swap) runs once it finishes.
+    reloadAfterCurrent = true
+    return
+  }
   const requestId = ++loadToken.value
   if (showLoading) {
     state.isLoading = true
@@ -382,31 +387,46 @@ const loadAccountAssets = async (showLoading = true) => {
       if (requestId !== loadToken.value) return
       for (const row of needParams) {
         const p = params.get(row.assetId)
-        if (!p) continue
+        if (!p) {
+          // Neither the reporter nor algod: show no balance rather than a guessed scale.
+          row.decimalsUnknown = true
+          continue
+        }
         row.decimals = p.decimals
         if (p.name) row.name = p.name
         if (p.unitName) row.symbol = p.unitName
       }
-      // Correct placeholders stored without decimals, so every screen gets them right.
-      const corrections = needParams.flatMap((row) => {
-        const p = params.get(row.assetId)
-        const placeholder = assetCatalogById.value.get(row.assetId)
-        return p && placeholder ? [{ assetId: row.assetId, network: store.state.env, ...p }] : []
-      })
-      if (corrections.length > 0) AssetsService.ensureCustomAssets(corrections)
     }
+
+    // Correct placeholders stored without decimals (from algod or the reporter's
+    // valuation, whichever described the asset), so every screen gets them right.
+    const corrections = nextAssets.flatMap((row) => {
+      const placeholder = assetCatalogById.value.get(row.assetId)
+      if (!placeholder || hasKnownDecimals(placeholder) || row.decimalsUnknown) return []
+      if (!describedByValuation.has(row.assetId) && !needParams.includes(row)) return []
+      return [
+        {
+          assetId: row.assetId,
+          network: store.state.env,
+          name: row.name,
+          unitName: row.symbol || undefined,
+          decimals: row.decimals
+        }
+      ]
+    })
+    if (corrections.length > 0) AssetsService.ensureCustomAssets(corrections)
 
     nextAssets.forEach((row) => {
       const managed = assetCatalogById.value.get(row.assetId)
       if (managed) row.code = managed.code
       // A placeholder registered without decimals must not override algod/reporter data.
-      if (hasKnownDecimals(managed)) {
+      if (managed && hasKnownDecimals(managed)) {
         row.name = managed.name ?? row.name
         row.symbol = managed.symbol ?? row.symbol
         row.code = managed.code
         row.decimals = managed.decimals ?? row.decimals
       }
-      if (row.usdPrice !== undefined) {
+      if (row.usdPrice !== undefined && !row.decimalsUnknown) {
         const balance = Number(row.amount) / 10 ** (row.decimals ?? 0)
         if (Number.isFinite(balance)) {
           row.usdValue = balance * row.usdPrice
@@ -437,6 +457,10 @@ const loadAccountAssets = async (showLoading = true) => {
       // The latest load clears the skeleton, whichever load showed it.
       state.isLoading = false
       loadInFlight = false
+      if (reloadAfterCurrent) {
+        reloadAfterCurrent = false
+        void loadAccountAssets(false)
+      }
     }
   }
 }

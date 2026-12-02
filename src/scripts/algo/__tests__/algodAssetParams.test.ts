@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import type algosdk from 'algosdk'
-import { fetchAlgodAssetParams, fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
+import {
+  ALGOD_LOOKUP_TIMEOUT_MS,
+  fetchAlgodAssetParams,
+  fetchAlgodAssetParamsCached
+} from '@/scripts/algo/algodAssetParams'
 
 const algodWith = (
   byId: Record<number, { name?: string; unitName?: string; decimals?: number | bigint } | Error>
@@ -66,8 +70,31 @@ describe('fetchAlgodAssetParams', () => {
   })
 })
 
+describe('fetchAlgodAssetParams deadline', () => {
+  it('gives up on a lookup algod never answers (counts as failed)', async () => {
+    vi.useFakeTimers()
+    try {
+      const getAssetByID = vi.fn((id: number | bigint) => ({
+        do: () =>
+          Number(id) === 1
+            ? new Promise<never>(() => {})
+            : Promise.resolve({ params: { decimals: 3 } })
+      }))
+      // Only getAssetByID is used by fetchAlgodAssetParams; a full Algodv2 is not needed here.
+      const algod = { getAssetByID } as unknown as algosdk.Algodv2
+      const pending = fetchAlgodAssetParams(algod, [1, 2])
+      await vi.advanceTimersByTimeAsync(ALGOD_LOOKUP_TIMEOUT_MS + 1)
+      const out = await pending
+      expect(out.has(1)).toBe(false)
+      expect(out.get(2)?.decimals).toBe(3)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('fetchAlgodAssetParamsCached', () => {
-  it('asks algod once per asset and network, and waits before retrying a failed id', async () => {
+  it('asks algod once per asset and network, and waits 30 s before retrying a failed id', async () => {
     let now = 0
     const { algod, getAssetByID } = algodWith({ 11: { decimals: 6 }, 12: new Error('down') })
     const network = 'cache-test-net'
@@ -79,7 +106,7 @@ describe('fetchAlgodAssetParamsCached', () => {
     await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
     expect(getAssetByID).toHaveBeenCalledTimes(2)
 
-    now += 5 * 60_000
+    now += 30_000
     await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
     expect(getAssetByID).toHaveBeenCalledTimes(3)
     expect(getAssetByID.mock.calls[2]![0]).toBe(12)

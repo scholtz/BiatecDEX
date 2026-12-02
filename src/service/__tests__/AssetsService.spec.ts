@@ -216,7 +216,7 @@ describe('AssetsService.ensureCustomAssets (batched registration)', () => {
     expect(fixed.decimalsUnknown).toBeUndefined()
   })
 
-  it('flags entries persisted by older builds with guessed decimals (synthetic name, 0 decimals)', () => {
+  it('flags entries persisted by older builds with possibly guessed (0) decimals', () => {
     const out = markLegacyGuessedDecimals({
       asa1: { ...base(1), name: 'Asset #1', decimals: 0 },
       asa2: { ...base(2), name: 'Real Name', decimals: 0 },
@@ -224,7 +224,7 @@ describe('AssetsService.ensureCustomAssets (batched registration)', () => {
       ALGO: { ...base(0), name: 'Asset #0', decimals: 0 }
     })
     expect(out.asa1!.decimalsUnknown).toBe(true)
-    expect(out.asa2!.decimalsUnknown).toBeUndefined()
+    expect(out.asa2!.decimalsUnknown).toBe(true)
     expect(out.asa3!.decimalsUnknown).toBeUndefined()
     expect(out.ALGO!.decimalsUnknown).toBeUndefined()
   })

@@ -5,7 +5,7 @@ import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchBiatecPools, isTradeApiConfigured } from '@/service/tradeApi'
 import { getPools } from 'biatec-concentrated-liquidity-amm'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
-import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
 import {
   buildPairGraph,
   getAllPairs,
@@ -105,11 +105,11 @@ const registerUnknownPoolAssets = async (
     // getAssetById falls back to another network's entry for the same id: only an
     // entry of THIS network counts as known.
     const known = AssetsService.getAssetById(id, network)
-    return !(hasKnownDecimals(known) && known.network === network)
+    return !(hasKnownDecimals(known) && known?.network === network)
   })
   if (unknown.length === 0) return
   try {
-    const params = await fetchAlgodAssetParams(algod, unknown)
+    const params = await fetchAlgodAssetParamsCached(network, algod, unknown)
     const inputs = unknown.flatMap((assetId) => {
       const p = params?.get(assetId)
       return p

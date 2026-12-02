@@ -256,23 +256,23 @@ const loadCustomAssets = (): { [key: string]: IAsset } => {
 
 /**
  * Entries persisted by builds before #108 could carry a guessed 0 decimals without the
- * `decimalsUnknown` flag (registered with neither name nor decimals: synthetic
- * `Asset #<id>` name). Flag them so the next source that knows the decimals replaces them.
+ * `decimalsUnknown` flag - with or without a name (several paths registered a name but
+ * no decimals). Flag every live-registered entry with 0 decimals once: the next source
+ * that knows the decimals rewrites it (a real 0-decimal asset just gets confirmed).
  */
 export const markLegacyGuessedDecimals = (entries: {
   [key: string]: IAsset
 }): { [key: string]: IAsset } => {
   const out: { [key: string]: IAsset } = {}
   for (const [key, asset] of Object.entries(entries)) {
-    const guessed =
-      asset.assetId !== 0 && asset.decimals === 0 && asset.name === `Asset #${asset.assetId}`
+    const guessed = asset.assetId !== 0 && asset.decimals === 0
     out[key] = guessed && !asset.decimalsUnknown ? { ...asset, decimalsUnknown: true } : asset
   }
   return out
 }
 
 /** Whether an asset's decimals can be trusted (not a placeholder registered without them). */
-export const hasKnownDecimals = (asset: IAsset | undefined | null): asset is IAsset =>
+export const hasKnownDecimals = (asset: IAsset | undefined | null): boolean =>
   !!asset && asset.decimalsUnknown !== true
 
 // Bumped when persisted entries need a one-time migration (2: legacy guessed decimals).
