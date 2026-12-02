@@ -79,6 +79,7 @@ const ACCOUNT_LOAD_TIMEOUT_MS = 15_000
 // hanging dependency (e.g. the ARC-14 token's algod call) must still end; chunks that
 // finished are kept.
 const VALUATION_CHUNK_TIMEOUT_MS = 20_000
+const VALUATION_CHUNK_TIMEOUT_MESSAGE = 'valuation chunk timed out'
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -258,13 +259,21 @@ const fetchValuations = async (
       aggregated.push(
         ...(await withTimeout(
           fetchTradeAssets(store.state.env, { ids: chunk.join(',') }),
-          VALUATION_CHUNK_TIMEOUT_MS
+          VALUATION_CHUNK_TIMEOUT_MS,
+          VALUATION_CHUNK_TIMEOUT_MESSAGE
         ))
       )
     } catch (e) {
       lastError = e instanceof Error ? e : new Error(String(e))
       // The reporter is unreachable: the remaining chunks would each wait for a timeout.
-      if (e instanceof TradeApiUnavailableError || isTradeApiOutage(e)) break
+      // (a chunk that hit its own deadline counts too: the next would wait just as long)
+      if (
+        e instanceof TradeApiUnavailableError ||
+        isTradeApiOutage(e) ||
+        (e instanceof Error && e.message === VALUATION_CHUNK_TIMEOUT_MESSAGE)
+      ) {
+        break
+      }
     }
   }
   if (lastError && aggregated.length === 0) throw lastError

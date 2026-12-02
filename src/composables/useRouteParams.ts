@@ -254,7 +254,13 @@ export function useRouteParams() {
         store.state.currencyCode,
         store.state.env
       )
-      if (pair && pair.asset && pair.currency) setPairIfChanged(store.state, pair as StorePair)
+      // Only a corrected pair of THIS network is written: during a network switch the
+      // codes still name the previous network's assets (setRoutesVars sets them next).
+      const correct = (a?: IAsset) =>
+        !!a && a.decimalsUnknown !== true && (Number(a.assetId) === 0 || a.network === env)
+      if (pair && correct(pair.asset) && correct(pair.currency)) {
+        setPairIfChanged(store.state, pair as StorePair)
+      }
     }
   )
 

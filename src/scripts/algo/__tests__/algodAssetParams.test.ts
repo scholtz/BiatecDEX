@@ -98,21 +98,21 @@ describe('fetchAlgodAssetParamsCached', () => {
     let now = 0
     const { algod, getAssetByID } = algodWith({ 11: { decimals: 6 }, 12: new Error('down') })
     const network = 'cache-test-net'
-    const first = await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
+    const first = await fetchAlgodAssetParamsCached(network, algod, [11, 12], { now: () => now })
     expect(first.get(11)?.decimals).toBe(6)
     expect(first.has(12)).toBe(false)
     expect(getAssetByID).toHaveBeenCalledTimes(2)
 
-    await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
+    await fetchAlgodAssetParamsCached(network, algod, [11, 12], { now: () => now })
     expect(getAssetByID).toHaveBeenCalledTimes(2)
 
     now += 30_000
-    await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
+    await fetchAlgodAssetParamsCached(network, algod, [11, 12], { now: () => now })
     expect(getAssetByID).toHaveBeenCalledTimes(3)
     expect(getAssetByID.mock.calls[2]![0]).toBe(12)
 
     // another network is a different asset
-    await fetchAlgodAssetParamsCached('other-net', algod, [11], () => now)
+    await fetchAlgodAssetParamsCached('other-net', algod, [11], { now: () => now })
     expect(getAssetByID).toHaveBeenCalledTimes(4)
   })
 })

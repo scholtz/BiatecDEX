@@ -109,7 +109,10 @@ const registerUnknownPoolAssets = async (
   })
   if (unknown.length === 0) return
   try {
-    const params = await fetchAlgodAssetParamsCached(network, algod, unknown)
+    // Background: a screen blocking on its own lookups goes first.
+    const params = await fetchAlgodAssetParamsCached(network, algod, unknown, {
+      background: true
+    })
     const inputs = unknown.flatMap((assetId) => {
       const p = params?.get(assetId)
       return p

@@ -18,9 +18,13 @@ const ALGO_PARAMS: AlgodAssetParams = { name: 'Algorand', unitName: 'ALGO', deci
 const MAX_PARALLEL_LOOKUPS = 16
 let activeLookups = 0
 const lookupQueue: (() => void)[] = []
-const withLookupSlot = async <T>(fn: () => Promise<T>): Promise<T> => {
+const withLookupSlot = async <T>(fn: () => Promise<T>, priority = false): Promise<T> => {
   if (activeLookups < MAX_PARALLEL_LOOKUPS) activeLookups++
-  else await new Promise<void>((resolve) => lookupQueue.push(resolve))
+  // A caller blocking a screen goes ahead of a background batch.
+  else
+    await new Promise<void>((resolve) =>
+      priority ? lookupQueue.unshift(resolve) : lookupQueue.push(resolve)
+    )
   try {
     return await fn()
   } finally {
@@ -45,8 +49,9 @@ export const fetchAlgodAssetParamsCached = async (
   network: string,
   algod: algosdk.Algodv2,
   ids: readonly number[],
-  now: () => number = () => Date.now()
+  options: { now?: () => number; background?: boolean } = {}
 ): Promise<Map<number, AlgodAssetParams>> => {
+  const now = options.now ?? (() => Date.now())
   const out = new Map<number, AlgodAssetParams>()
   const missing: number[] = []
   const joined: [number, Promise<AlgodAssetParams | undefined>][] = []
@@ -63,9 +68,10 @@ export const fetchAlgodAssetParamsCached = async (
       const key = `${network}:${id}`
       // One lookup per id under the shared limit: a caller joining this id waits for this
       // id only, never for an unrelated batch of hundreds started by another caller.
-      const one = withLookupSlot(() => fetchAlgodAssetParams(algod, [id])).then((fetched) =>
-        fetched.get(id)
-      )
+      const one = withLookupSlot(
+        () => fetchAlgodAssetParams(algod, [id]),
+        !options.background
+      ).then((fetched) => fetched.get(id))
       inFlight.set(key, one)
       joined.push([id, one])
       void one.then(
