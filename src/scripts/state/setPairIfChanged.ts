@@ -26,7 +26,10 @@ const sameAsset = (a?: IAsset, b?: IAsset): boolean =>
   !!b &&
   Number(a.assetId) === Number(b.assetId) &&
   a.network === b.network &&
-  a.code === b.code
+  a.code === b.code &&
+  // A corrected decimals placeholder (#108) is a real change: amounts scale by it.
+  a.decimals === b.decimals &&
+  a.decimalsUnknown === b.decimalsUnknown
 
 /**
  * True when both pairs describe the same asset/currency split. `invert` is

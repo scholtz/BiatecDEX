@@ -73,6 +73,7 @@ const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
 let loadInFlight = false
 let reloadAfterCurrent = false
+let unmounted = false
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -264,7 +265,7 @@ const ensureSelections = () => {
   // Quote asset selection removed
 }
 
-const loadAccountAssets = async (showLoading = true) => {
+const loadAccountAssets = async (showLoading = true, explicitRefresh = false) => {
   if (!authStore.isAuthenticated || !authStore.account || !activeNetworkConfig.value) {
     state.assets = []
     state.error = ''
@@ -276,8 +277,9 @@ const loadAccountAssets = async (showLoading = true) => {
   // reporter a load can outlast the 10 s poll, and replacing it each time meant it never
   // finished (and the first load's skeleton never cleared).
   if (!showLoading && loadInFlight) {
-    // ...but a refresh asked for meanwhile (e.g. after a swap) runs once it finishes.
-    reloadAfterCurrent = true
+    // ...but an explicit refresh asked for meanwhile (e.g. after a swap) runs once it
+    // finishes; the interval poll does not queue one (it would reload back to back).
+    if (explicitRefresh) reloadAfterCurrent = true
     return
   }
   const requestId = ++loadToken.value
@@ -457,9 +459,9 @@ const loadAccountAssets = async (showLoading = true) => {
       // The latest load clears the skeleton, whichever load showed it.
       state.isLoading = false
       loadInFlight = false
-      if (reloadAfterCurrent) {
+      if (reloadAfterCurrent && !unmounted) {
         reloadAfterCurrent = false
-        void loadAccountAssets(false)
+        void loadAccountAssets(false, true)
       }
     }
   }
@@ -523,7 +525,7 @@ watch(
   () => store.state.refreshAccountBalance,
   (shouldRefresh) => {
     if (shouldRefresh) {
-      void loadAccountAssets(false)
+      void loadAccountAssets(false, true)
       store.state.refreshAccountBalance = false
     }
   }
@@ -540,6 +542,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  unmounted = true
   if (intervalId) {
     clearInterval(intervalId)
   }

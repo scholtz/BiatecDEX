@@ -3647,10 +3647,12 @@ const onReviewConfirm = async () => {
 const executeAddLiquidity = async () => {
   try {
     // A placeholder asset whose decimals could not be read (#108) would scale the
-    // deposit wrongly: refuse until they are known.
-    const unknownSide = [store.state.pair.asset, store.state.pair.currency].find(
-      (a) => a.decimalsUnknown === true
-    )
+    // deposit wrongly: refuse until they are known. Checked on the very objects every
+    // deposit path scales with (resolved from the route codes, not store.state.pair).
+    const unknownSide = [
+      AssetsService.getAsset(store.state.assetCode, store.state.env),
+      AssetsService.getAsset(store.state.currencyCode, store.state.env)
+    ].find((a) => a?.decimalsUnknown === true)
     if (unknownSide) {
       throw new Error(t('common.assetDecimalsUnknown', { asset: unknownSide.name }))
     }

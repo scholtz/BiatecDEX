@@ -63,6 +63,10 @@ export function useRouteParams() {
       // Exact/case-insensitive code match, including asa-<id>/asa<id> slugs of
       // already-registered custom assets.
       let asset = AssetsService.getAsset(code, network)
+      const idMatch = /^asa-?(\d+)$/i.exec(code.trim())
+      // An asa-<id> slug names an asset of THIS network; getAsset may have fallen back to
+      // another network's entry for the same id, which is a different asset.
+      if (idMatch && asset && asset.network !== network) asset = undefined
       if (asset && hasKnownDecimals(asset)) return asset
 
       // An asa-<id> slug for an asset not (yet) registered on this device, or a
@@ -70,7 +74,6 @@ export function useRouteParams() {
       // params from the routed network's algod and register them, so bookmarked and
       // shared liquidity URLs work on a fresh browser and amounts are never scaled
       // with a guessed 0 decimals.
-      const idMatch = /^asa-?(\d+)$/i.exec(code.trim())
       const lookupId = asset ? Number(asset.assetId) : idMatch ? Number(idMatch[1]) : null
       if (lookupId !== null) {
         let params: AlgodAssetParams | undefined
