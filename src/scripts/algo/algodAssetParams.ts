@@ -13,6 +13,23 @@ export interface AlgodAssetParams {
 
 const ALGO_PARAMS: AlgodAssetParams = { name: 'Algorand', unitName: 'ALGO', decimals: 6 }
 
+// Shared limit for the cached lookups of every caller (public algod): a released slot is
+// handed straight to the next waiter, so at most MAX_PARALLEL_LOOKUPS run at once.
+const MAX_PARALLEL_LOOKUPS = 16
+let activeLookups = 0
+const lookupQueue: (() => void)[] = []
+const withLookupSlot = async <T>(fn: () => Promise<T>): Promise<T> => {
+  if (activeLookups < MAX_PARALLEL_LOOKUPS) activeLookups++
+  else await new Promise<void>((resolve) => lookupQueue.push(resolve))
+  try {
+    return await fn()
+  } finally {
+    const next = lookupQueue.shift()
+    if (next) next()
+    else activeLookups--
+  }
+}
+
 const paramsCache = new Map<string, AlgodAssetParams>()
 // Lookups in flight, shared by every caller asking for the same id at the same time
 // (usePoolPairs, Explore and the Trader dashboard often ask together).
@@ -42,10 +59,13 @@ export const fetchAlgodAssetParamsCached = async (
     else if (now() - (failedAt.get(key) ?? -Infinity) >= FAILED_RETRY_MS) missing.push(id)
   }
   if (missing.length > 0) {
-    const batch = fetchAlgodAssetParams(algod, missing, { concurrency: 16 })
     for (const id of missing) {
       const key = `${network}:${id}`
-      const one = batch.then((fetched) => fetched.get(id))
+      // One lookup per id under the shared limit: a caller joining this id waits for this
+      // id only, never for an unrelated batch of hundreds started by another caller.
+      const one = withLookupSlot(() => fetchAlgodAssetParams(algod, [id])).then((fetched) =>
+        fetched.get(id)
+      )
       inFlight.set(key, one)
       joined.push([id, one])
       void one.then(

@@ -312,8 +312,9 @@ const columnPickerOptions = computed(() =>
 const getE2EData = () => (typeof window !== 'undefined' ? window.__BIATEC_E2E : undefined)
 
 const loadToken = ref(0)
-// Parallel pool status() simulations in the on-chain fallback (bounded: public algod).
-const POOL_STATUS_CONCURRENCY = 8
+// Parallel pool status() simulations in the on-chain fallback (bounded: public algod
+// rate-limits bursts; failed calls get one sequential retry).
+const POOL_STATUS_CONCURRENCY = 4
 
 const assetCatalog = computed(() => {
   void AssetsService.customAssetsVersion.value
@@ -740,7 +741,7 @@ const loadAllAssets = async (showLoading = true) => {
 
     // One status() call per pool, a few in parallel: one by one this fallback (used while
     // the trade reporter is down) took minutes before the first row appeared (#108).
-    const statuses = await mapWithConcurrency(allPools, POOL_STATUS_CONCURRENCY, (pool) =>
+    const poolStatus = (pool: (typeof allPools)[number]) =>
       new BiatecClammPoolClient({
         algorand: clientPP.algorand,
         appId: pool.appId,
@@ -755,7 +756,17 @@ const loadAllAssets = async (showLoading = true) => {
         },
         assetReferences: [pool.assetA, pool.assetB]
       })
-    )
+    const statuses = await mapWithConcurrency(allPools, POOL_STATUS_CONCURRENCY, poolStatus)
+    // A rate-limited burst must not silently drop pools: retry the failed ones one by one.
+    const failedIndexes = statuses.flatMap((result, index) => (result.ok ? [] : [index]))
+    if (failedIndexes.length > 0 && requestId === loadToken.value) {
+      const retried = await mapWithConcurrency(failedIndexes, 1, (index) =>
+        poolStatus(allPools[index]!)
+      )
+      retried.forEach((result, i) => {
+        if (result.ok) statuses[failedIndexes[i]!] = result
+      })
+    }
 
     if (requestId !== loadToken.value) {
       if (shouldShowLoader) state.isLoading = false

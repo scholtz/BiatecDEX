@@ -129,3 +129,27 @@ describe('fetchAlgodAssetParamsCached in-flight sharing', () => {
     expect(getAssetByID).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('fetchAlgodAssetParamsCached per-id settling', () => {
+  // Review finding: a caller needing one id waited for a whole unrelated batch to finish.
+  it('a joined id resolves as soon as its own lookup settles', async () => {
+    const release: Record<number, () => void> = {}
+    const getAssetByID = vi.fn((id: number | bigint) => ({
+      do: () =>
+        new Promise((resolve) => {
+          release[Number(id)] = () => resolve({ params: { decimals: Number(id) % 10 } })
+        })
+    }))
+    // Only getAssetByID is used; a full Algodv2 is not needed here.
+    const algod = { getAssetByID } as unknown as algosdk.Algodv2
+    const big = fetchAlgodAssetParamsCached('per-id-net', algod, [31, 32, 33])
+    const single = fetchAlgodAssetParamsCached('per-id-net', algod, [32])
+    await new Promise((r) => setTimeout(r, 0))
+    release[32]!()
+    const one = await single
+    expect(one.get(32)?.decimals).toBe(2)
+    release[31]!()
+    release[33]!()
+    expect((await big).size).toBe(3)
+  })
+})
