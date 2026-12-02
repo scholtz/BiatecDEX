@@ -237,6 +237,26 @@ export function useRouteParams() {
     { deep: true }
   )
 
+  // A pair side registered as a decimals placeholder (#108: trade reporter and algod
+  // unavailable) is corrected in the registry by whichever source learns the decimals
+  // first; push the corrected entry into the store pair at once, or the order form keeps
+  // refusing and balances keep a 0-decimal scale until the next navigation. Watches only
+  // the registry version (never the pair) and writes through setPairIfChanged, so it
+  // cannot feed back into itself.
+  watch(
+    () => AssetsService.customAssetsVersion.value,
+    () => {
+      const current = store.state.pair
+      if (!current?.asset?.decimalsUnknown && !current?.currency?.decimalsUnknown) return
+      const pair = AssetsService.selectPrimaryAsset(
+        store.state.assetCode,
+        store.state.currencyCode,
+        store.state.env
+      )
+      if (pair && pair.asset && pair.currency) setPairIfChanged(store.state, pair as StorePair)
+    }
+  )
+
   return {
     setRoutesVars,
     routesReady

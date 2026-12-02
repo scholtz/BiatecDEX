@@ -241,11 +241,18 @@ const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
   if (!isTradeApiConfigured(store.state.env)) return []
   const chunkSize = 20
   const aggregated: BiatecAsset[] = []
+  // Each chunk settles on its own: one failing chunk (or the breaker opening midway)
+  // keeps the valuations already fetched. Only "every chunk failed" is a failure.
+  let lastError: Error | null = null
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize)
-    const data = await fetchTradeAssets(store.state.env, { ids: chunk.join(',') })
-    aggregated.push(...data)
+    try {
+      aggregated.push(...(await fetchTradeAssets(store.state.env, { ids: chunk.join(',') })))
+    } catch (e) {
+      lastError = e instanceof Error ? e : new Error(String(e))
+    }
   }
+  if (lastError && aggregated.length === 0) throw lastError
   return aggregated
 }
 
@@ -499,6 +506,9 @@ watch(
       loadToken.value++
       loadInFlight = false
       reloadAfterCurrent = false
+      // the cancelled load can no longer clear these
+      state.isLoading = false
+      state.valuationsUnavailable = false
       state.assets = []
       state.error = ''
       selectedFromAssetCode.value = null

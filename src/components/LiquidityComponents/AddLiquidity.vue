@@ -3612,7 +3612,26 @@ const buildReviewSummary = async (): Promise<AddLiquidityReviewModel | null> => 
 
 // Entry point from the UI button: build the summary and open the review dialog.
 // The actual signing only happens after the user confirms.
+// A placeholder asset whose decimals could not be read (#108) would scale the deposit
+// wrongly. Checked on the very objects every deposit path scales with (resolved from the
+// route codes, not store.state.pair), before the review and again before signing.
+const unknownDecimalsAsset = () =>
+  [
+    AssetsService.getAsset(store.state.assetCode, store.state.env),
+    AssetsService.getAsset(store.state.currencyCode, store.state.env)
+  ].find((a) => a?.decimalsUnknown === true)
+
 const addLiquidityClick = async () => {
+  const unknownAsset = unknownDecimalsAsset()
+  if (unknownAsset) {
+    toast.add({
+      severity: 'error',
+      summary: t('components.addLiquidity.title'),
+      detail: t('common.assetDecimalsUnknown', { asset: unknownAsset.name }),
+      life: 8000
+    })
+    return
+  }
   const problem = precheckDepositAllocation()
   if (problem) {
     toast.add({
@@ -3646,13 +3665,8 @@ const onReviewConfirm = async () => {
 
 const executeAddLiquidity = async () => {
   try {
-    // A placeholder asset whose decimals could not be read (#108) would scale the
-    // deposit wrongly: refuse until they are known. Checked on the very objects every
-    // deposit path scales with (resolved from the route codes, not store.state.pair).
-    const unknownSide = [
-      AssetsService.getAsset(store.state.assetCode, store.state.env),
-      AssetsService.getAsset(store.state.currencyCode, store.state.env)
-    ].find((a) => a?.decimalsUnknown === true)
+    // Re-checked right before signing (see unknownDecimalsAsset).
+    const unknownSide = unknownDecimalsAsset()
     if (unknownSide) {
       throw new Error(t('common.assetDecimalsUnknown', { asset: unknownSide.name }))
     }

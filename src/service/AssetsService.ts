@@ -407,6 +407,7 @@ export const AssetsService = {
     }
 
     const additions: { [key: string]: IAsset } = {}
+    const staleKeys = new Set<string>()
     const results: IAsset[] = []
 
     for (const input of inputs) {
@@ -454,28 +455,27 @@ export const AssetsService = {
       }
       if (upgrade) delete asset.decimalsUnknown
       else if (input.decimals === undefined && input.assetId !== 0) asset.decimalsUnknown = true
-      // additions is keyed by `code` (asa<id>/ALGO), not network, matching how
-      // customAssets itself is stored/persisted below - pre-existing across
-      // separate calls too, but a single ensureCustomAssets() batch must not
-      // mix two different networks for the same numeric assetId, or the
-      // second silently overwrites the first here before the merge. Every
-      // current caller passes one fixed network per batch; this only guards
-      // against a future caller breaking that assumption.
-      if (additions[code] && additions[code].network !== asset.network) {
-        console.error(
-          `AssetsService.ensureCustomAssets: assetId ${input.assetId} registered for both ` +
-            `network "${additions[code].network}" and "${asset.network}" in the same batch - ` +
-            `only the last one will be persisted under code "${code}".`
-        )
+      // Stored per network (`asa<id>@<network>`): the same numeric id on another chain is
+      // a different asset, and a code-only key let registering one overwrite the other
+      // (#108 made such registrations routine). The asset's `code` - and so its URLs -
+      // stays `asa<id>`; entries persisted under the old code-only key keep working.
+      const storageKey = input.assetId === 0 ? code : `${code}@${input.network}`
+      if (upgrade) {
+        for (const [key, value] of Object.entries(customAssets)) {
+          if (value === existing) staleKeys.add(key)
+        }
       }
-      additions[code] = asset
+      additions[storageKey] = asset
       byKey.set(`${id}:${input.network}`, asset)
       if (id === 0n) algoAsset = asset
       results.push(asset)
     }
 
     if (Object.keys(additions).length > 0) {
-      customAssets = { ...customAssets, ...additions }
+      const kept = Object.fromEntries(
+        Object.entries(customAssets).filter(([key]) => !staleKeys.has(key))
+      )
+      customAssets = { ...kept, ...additions }
       persistCustomAssets()
       customAssetsVersion.value++
     }

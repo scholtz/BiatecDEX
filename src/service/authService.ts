@@ -3,6 +3,7 @@ import { generateAlgorandAccount } from 'arc76'
 import { makeArc14AuthHeader, makeArc14TxWithSuggestedParams } from 'arc14'
 import { uuidv7 } from 'uuidv7'
 import { useAppStore } from '@/stores/app'
+import { createSharedTokenCache } from './sharedTokenCache'
 
 let sessionCache: string | null = null
 
@@ -48,4 +49,14 @@ export async function getAuthToken(): Promise<string> {
   const signed = tx.signTxn(account.sk)
   const header = makeArc14AuthHeader(signed)
   return header
+}
+
+// ARC-14 token reuse: getAuthToken derives the ARC-76 session account (PBKDF2, ~1M rounds)
+// and asks algod for params on every call. The trade reporter client fires several requests
+// per page, so one token per network (algod host) is shared and reused for 5 minutes - far
+// inside the ARC-14 transaction's validity window.
+const authTokenCache = createSharedTokenCache(() => getAuthToken(), { ttlMs: 5 * 60_000 })
+
+export function getSharedAuthToken(): Promise<string> {
+  return authTokenCache.get(useAppStore().state.algodHost ?? '')
 }

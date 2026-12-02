@@ -444,5 +444,6 @@ breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 fa
 `TradeApiUnavailableError`, then one probe; any HTTP answer closes it). Fall back on ANY
 throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset params from algod
 (`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).
-Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.
+The ARC-14 token is shared per algod host for 5 min (`getSharedAuthToken`). Custom assets are stored per network
+(`asa<id>@<network>`); order/deposit forms refuse `decimalsUnknown` sides. Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.
 Regression: `playwright/trade-reporter-down.spec.ts`. Details: copilot-instructions.md "Trade reporter outage".

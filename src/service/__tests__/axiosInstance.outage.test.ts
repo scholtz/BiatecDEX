@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios'
 
 const getAuthToken = vi.fn<() => Promise<string>>()
-vi.mock('@/service/authService', () => ({ getAuthToken: () => getAuthToken() }))
+vi.mock('@/service/authService', () => ({ getSharedAuthToken: () => getAuthToken() }))
 
 import { axiosInstance, TRADE_API_TIMEOUT_MS } from '@/api/axios-instance'
 import { tradeApiBreaker, TradeApiUnavailableError } from '@/service/tradeApiHealth'
@@ -132,7 +132,7 @@ describe('axiosInstance (trade reporter client)', () => {
       getAuthToken.mockReturnValue(new Promise<string>(() => {}))
       const adapter = vi.fn(ok)
       const request = axiosInstance({ url: `${freshBase()}/api/pool`, adapter })
-      await vi.advanceTimersByTimeAsync(10_000)
+      await vi.advanceTimersByTimeAsync(20_000)
       await request
       expect(adapter).toHaveBeenCalledTimes(1)
     } finally {

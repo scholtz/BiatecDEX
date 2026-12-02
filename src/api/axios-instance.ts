@@ -1,5 +1,5 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
-import { getAuthToken } from '../service/authService'
+import { getSharedAuthToken } from '../service/authService'
 import {
   isTradeApiOutage,
   tradeApiBreaker,
@@ -13,8 +13,12 @@ import {
  */
 export const TRADE_API_TIMEOUT_MS = 12_000
 
-/** The ARC-14 token needs an algod round trip; a hanging algod must not stall the request. */
-const AUTH_TOKEN_TIMEOUT_MS = 5_000
+/**
+ * Hang guard for the shared ARC-14 token (algod round trip + one ARC-76 derivation, which
+ * can take a few seconds on a phone): generous, it only stops a hanging algod from stalling
+ * every request.
+ */
+const AUTH_TOKEN_TIMEOUT_MS = 15_000
 
 // A shared axios instance used by the generated client and service/tradeApi.ts - i.e. only
 // for the trade reporter (AVMTradeReporter) API.
@@ -59,7 +63,10 @@ instance.interceptors.request.use(async (cfg) => {
   // Attach ARC-0014 Authorization automatically, unless the caller set one.
   if (!cfg.headers.has('Authorization')) {
     try {
-      cfg.headers.set('Authorization', await withDeadline(getAuthToken(), AUTH_TOKEN_TIMEOUT_MS))
+      cfg.headers.set(
+        'Authorization',
+        await withDeadline(getSharedAuthToken(), AUTH_TOKEN_TIMEOUT_MS)
+      )
     } catch {
       // ignore token failures; request proceeds unauthenticated
     }

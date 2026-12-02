@@ -14,6 +14,9 @@ export interface AlgodAssetParams {
 const ALGO_PARAMS: AlgodAssetParams = { name: 'Algorand', unitName: 'ALGO', decimals: 6 }
 
 const paramsCache = new Map<string, AlgodAssetParams>()
+// Lookups in flight, shared by every caller asking for the same id at the same time
+// (usePoolPairs, Explore and the Trader dashboard often ask together).
+const inFlight = new Map<string, Promise<AlgodAssetParams | undefined>>()
 const failedAt = new Map<string, number>()
 const FAILED_RETRY_MS = 30_000
 
@@ -29,24 +32,36 @@ export const fetchAlgodAssetParamsCached = async (
 ): Promise<Map<number, AlgodAssetParams>> => {
   const out = new Map<number, AlgodAssetParams>()
   const missing: number[] = []
+  const joined: [number, Promise<AlgodAssetParams | undefined>][] = []
   for (const id of new Set(ids)) {
     const key = `${network}:${id}`
     const hit = paramsCache.get(key)
+    const pending = inFlight.get(key)
     if (hit) out.set(id, hit)
+    else if (pending) joined.push([id, pending])
     else if (now() - (failedAt.get(key) ?? -Infinity) >= FAILED_RETRY_MS) missing.push(id)
   }
-  if (missing.length === 0) return out
-  const fetched = await fetchAlgodAssetParams(algod, missing, { concurrency: 16 })
-  for (const id of missing) {
-    const key = `${network}:${id}`
-    const params = fetched.get(id)
-    if (params) {
-      paramsCache.set(key, params)
-      failedAt.delete(key)
-      out.set(id, params)
-    } else {
-      failedAt.set(key, now())
+  if (missing.length > 0) {
+    const batch = fetchAlgodAssetParams(algod, missing, { concurrency: 16 })
+    for (const id of missing) {
+      const key = `${network}:${id}`
+      const one = batch.then((fetched) => fetched.get(id))
+      inFlight.set(key, one)
+      joined.push([id, one])
+      void one.then((params) => {
+        inFlight.delete(key)
+        if (params) {
+          paramsCache.set(key, params)
+          failedAt.delete(key)
+        } else {
+          failedAt.set(key, now())
+        }
+      })
     }
+  }
+  for (const [id, pending] of joined) {
+    const params = await pending
+    if (params) out.set(id, params)
   }
   return out
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { AssetsService, markLegacyGuessedDecimals } from '../AssetsService'
 import type { IAsset } from '@/interface/IAsset'
 
@@ -278,16 +278,37 @@ describe('AssetsService.ensureCustomAssets (batched registration)', () => {
   // correctly built and returned (verified here), but this is surfaced with
   // a console.error rather than passing silently, since no current caller
   // does this and it should stay that way.
-  it('warns (but still returns both correct objects) if a batch mixes networks for one asset id', () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  // The same numeric id on two networks is two assets: both are kept, in one batch or
+  // across calls (a code-only storage key let one overwrite the other).
+  it('keeps the same asset id on two networks as two entries', () => {
     const [onNetworkA, onNetworkB] = AssetsService.ensureCustomAssets([
-      { assetId: 900050, network: 'unit-test-mixed-a', name: 'Mixed A' },
-      { assetId: 900050, network: 'unit-test-mixed-b', name: 'Mixed B' }
+      { assetId: 900050, network: 'unit-test-mixed-a', name: 'Mixed A', decimals: 6 },
+      { assetId: 900050, network: 'unit-test-mixed-b', name: 'Mixed B', decimals: 0 }
     ])
     expect(onNetworkA.network).toBe('unit-test-mixed-a')
     expect(onNetworkB.network).toBe('unit-test-mixed-b')
-    expect(errorSpy).toHaveBeenCalledOnce()
-    errorSpy.mockRestore()
+    AssetsService.ensureCustomAssets([
+      { assetId: 900051, network: 'unit-test-mixed-a', name: 'Later A', decimals: 6 }
+    ])
+    AssetsService.ensureCustomAssets([
+      { assetId: 900051, network: 'unit-test-mixed-b', name: 'Later B', decimals: 2 }
+    ])
+    expect(AssetsService.getAssetById(900050, 'unit-test-mixed-a')?.name).toBe('Mixed A')
+    expect(AssetsService.getAssetById(900050, 'unit-test-mixed-b')?.name).toBe('Mixed B')
+    expect(AssetsService.getAssetById(900051, 'unit-test-mixed-a')?.decimals).toBe(6)
+    expect(AssetsService.getAssetById(900051, 'unit-test-mixed-b')?.decimals).toBe(2)
+    // the URL code is unchanged
+    expect(AssetsService.getAsset('asa900051', 'unit-test-mixed-b')?.name).toBe('Later B')
+  })
+
+  it('a corrected placeholder replaces the old entry instead of sitting next to it', () => {
+    AssetsService.ensureCustomAssets([{ assetId: 900052, network }])
+    AssetsService.ensureCustomAssets([{ assetId: 900052, network, decimals: 6 }])
+    const matches = AssetsService.getAssets().filter(
+      (a) => Number(a.assetId) === 900052 && a.network === network
+    )
+    expect(matches).toHaveLength(1)
+    expect(matches[0]!.decimals).toBe(6)
   })
 
   it('produces the same result as calling ensureCustomAsset in a loop', () => {

@@ -116,3 +116,16 @@ describe('fetchAlgodAssetParamsCached', () => {
     expect(getAssetByID).toHaveBeenCalledTimes(4)
   })
 })
+
+describe('fetchAlgodAssetParamsCached in-flight sharing', () => {
+  it('callers asking for the same id at the same time share one algod lookup', async () => {
+    const { algod, getAssetByID } = algodWith({ 21: { decimals: 4 } })
+    const [a, b] = await Promise.all([
+      fetchAlgodAssetParamsCached('share-net', algod, [21]),
+      fetchAlgodAssetParamsCached('share-net', algod, [21])
+    ])
+    expect(a.get(21)?.decimals).toBe(4)
+    expect(b.get(21)?.decimals).toBe(4)
+    expect(getAssetByID).toHaveBeenCalledTimes(1)
+  })
+})
