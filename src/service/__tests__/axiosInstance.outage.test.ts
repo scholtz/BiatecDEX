@@ -2,7 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios'
 
 const getAuthToken = vi.fn<() => Promise<string>>()
-vi.mock('@/service/authService', () => ({ getSharedAuthToken: () => getAuthToken() }))
+const invalidateSharedAuthToken = vi.fn()
+vi.mock('@/service/authService', () => ({
+  getSharedAuthToken: () => getAuthToken(),
+  invalidateSharedAuthToken: () => invalidateSharedAuthToken()
+}))
 
 import { axiosInstance, TRADE_API_TIMEOUT_MS } from '@/api/axios-instance'
 import { tradeApiBreaker, TradeApiUnavailableError } from '@/service/tradeApiHealth'
@@ -124,6 +128,25 @@ describe('axiosInstance (trade reporter client)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('drops the shared ARC-14 token when the reporter answers 401', async () => {
+    const unauthorized = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(
+        new AxiosError('unauthorized', 'ERR_BAD_REQUEST', config, undefined, {
+          status: 401,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: null
+        })
+      )
+    )
+    invalidateSharedAuthToken.mockClear()
+    await expect(
+      axiosInstance({ url: `${freshBase()}/api/pool`, adapter: unauthorized })
+    ).rejects.toThrow()
+    expect(invalidateSharedAuthToken).toHaveBeenCalledTimes(1)
   })
 
   it('does not wait forever for the ARC-14 token (algod hanging)', async () => {

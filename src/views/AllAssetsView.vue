@@ -724,10 +724,11 @@ const loadAllAssets = async (showLoading = true) => {
 
     const assetIds = new Set<number>()
 
-    if (!store.state.clientConfig?.appId) {
+    // Only needed for status() calls: a network without pools still loads (empty table).
+    if (allPools.length > 0 && !store.state.clientConfig?.appId) {
       throw new Error('Biatec Config Provider App ID is not set in the store.')
     }
-    const configAppId = store.state.clientConfig.appId
+    const configAppId = store.state.clientConfig?.appId ?? 0n
     const clientPP = store.state.clientPP
 
     // One status() call per pool, a few in parallel: one by one this fallback (used while

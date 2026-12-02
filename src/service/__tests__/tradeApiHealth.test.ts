@@ -62,13 +62,15 @@ describe('createTradeApiBreaker', () => {
 
   // Review finding: one slow endpoint on a slow connection (e.g. two trade-history pages
   // timing out) must not mark the whole reporter down.
-  it('does not open when only one endpoint keeps failing', () => {
+  it('needs one more failure when only one endpoint keeps failing', () => {
     const breaker = createTradeApiBreaker({ failureThreshold: 2, now: () => 0 })
-    breaker.recordFailure('a', '/api/trade')
     breaker.recordFailure('a', '/api/trade')
     breaker.recordFailure('a', '/api/trade')
     expect(breaker.isOpen('a')).toBe(false)
     expect(breaker.tryAcquire('a')).toBe(true)
+    // ...but a reporter hanging on that one endpoint is still detected
+    breaker.recordFailure('a', '/api/trade')
+    expect(breaker.isOpen('a')).toBe(true)
   })
 
   it('lets requests through while the reporter is healthy', () => {

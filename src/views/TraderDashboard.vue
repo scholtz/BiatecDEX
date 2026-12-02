@@ -18,6 +18,8 @@ import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
+import { withTimeout } from '@/scripts/common/withTimeout'
+import { isTradeApiOutage, TradeApiUnavailableError } from '@/service/tradeApiHealth'
 import { useLiveAssetCatalog } from '@/composables/useLiveAssetCatalog'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { mergeHeldAndPooledOptions } from '@/scripts/asset/mergeHeldAndPooledOptions'
@@ -72,6 +74,7 @@ const formatUsd = (value?: number) => {
 const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
 let loadInFlight = false
+const ACCOUNT_LOAD_TIMEOUT_MS = 15_000
 let reloadAfterCurrent = false
 let unmounted = false
 
@@ -250,6 +253,8 @@ const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
       aggregated.push(...(await fetchTradeAssets(store.state.env, { ids: chunk.join(',') })))
     } catch (e) {
       lastError = e instanceof Error ? e : new Error(String(e))
+      // The reporter is unreachable: the remaining chunks would each wait for a timeout.
+      if (e instanceof TradeApiUnavailableError || isTradeApiOutage(e)) break
     }
   }
   if (lastError && aggregated.length === 0) throw lastError
@@ -298,7 +303,12 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
 
   try {
     const algod = getAlgodClient(activeNetworkConfig.value)
-    const account = await algod.accountInformation(authStore.account).do()
+    // Bounded: a load that never finishes would block every later poll and refresh.
+    const account = await withTimeout(
+      algod.accountInformation(authStore.account).do(),
+      ACCOUNT_LOAD_TIMEOUT_MS,
+      'Timed out loading the account from algod'
+    )
     if (requestId !== loadToken.value) {
       return
     }
@@ -344,6 +354,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     if (idsForValuation.length > 0) {
       try {
         const valuations = await fetchValuations(idsForValuation)
+        if (requestId !== loadToken.value) return
         const valuationMap = new Map<number, BiatecAsset>()
         valuations.forEach((asset) => {
           valuationMap.set(Number(asset.index), asset)
@@ -451,6 +462,8 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       return a.name.localeCompare(b.name)
     })
 
+    // A newer load (or a sign-out) took over meanwhile: do not write this account's rows.
+    if (requestId !== loadToken.value) return
     state.valuationsUnavailable = valuationsFailed
     state.assets = nextAssets
     await nextTick()

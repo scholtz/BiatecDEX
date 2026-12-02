@@ -3615,11 +3615,17 @@ const buildReviewSummary = async (): Promise<AddLiquidityReviewModel | null> => 
 // A placeholder asset whose decimals could not be read (#108) would scale the deposit
 // wrongly. Checked on the very objects every deposit path scales with (resolved from the
 // route codes, not store.state.pair), before the review and again before signing.
+// An entry of another network (getAsset's same-id fallback) counts as unknown too -
+// except the native asset (id 0), which is the same on every chain.
 const unknownDecimalsAsset = () =>
   [
     AssetsService.getAsset(store.state.assetCode, store.state.env),
     AssetsService.getAsset(store.state.currencyCode, store.state.env)
-  ].find((a) => a?.decimalsUnknown === true)
+  ].find(
+    (a) =>
+      a?.decimalsUnknown === true ||
+      (!!a && Number(a.assetId) !== 0 && a.network !== store.state.env)
+  )
 
 const addLiquidityClick = async () => {
   const unknownAsset = unknownDecimalsAsset()

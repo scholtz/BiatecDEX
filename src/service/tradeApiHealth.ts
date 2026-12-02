@@ -68,10 +68,13 @@ export const createTradeApiBreaker = (
   // of a page load at once, so the second consecutive failure - of a different endpoint
   // (one slow endpoint on a slow link is not an outage) - opens the breaker.
   const failureThreshold = Math.max(1, options.failureThreshold ?? 2)
+  // A single endpoint failing again and again (e.g. sequential chunks of one call) also
+  // trips it, just later.
+  const sameEndpointThreshold = failureThreshold + 1
   const tripped = (entry: BreakerEntry | undefined): boolean =>
     !!entry &&
     entry.failures >= failureThreshold &&
-    (failureThreshold === 1 || entry.endpoints.size >= 2)
+    (failureThreshold === 1 || entry.endpoints.size >= 2 || entry.failures >= sameEndpointThreshold)
   // Longest a probe may legitimately run (the 30 s large-payload deadline + the 15 s
   // ARC-14 token guard) before its slot is handed to another request.
   const probeTimeoutMs = options.probeTimeoutMs ?? 50_000

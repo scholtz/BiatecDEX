@@ -1,5 +1,5 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
-import { getSharedAuthToken } from '../service/authService'
+import { getSharedAuthToken, invalidateSharedAuthToken } from '../service/authService'
 import {
   isTradeApiOutage,
   tradeApiBreaker,
@@ -90,6 +90,8 @@ instance.interceptors.response.use(
       // Any other HTTP answer (404, 401, ...) proves the reporter is reachable: close the
       // breaker, or a probe answered with a 4xx would keep it half-open.
       else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)
+      // A rejected ARC-14 token is not reused for the rest of its cache lifetime.
+      if (error.response?.status === 401) invalidateSharedAuthToken()
     }
     return Promise.reject(error)
   }
