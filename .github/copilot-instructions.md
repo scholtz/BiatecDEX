@@ -1354,27 +1354,30 @@ Trading must keep working when AVMTradeReporter (`api.<network>.scan.biatec.io`,
 connections, answers 5xx, or answers empty (#108). The reporter only accelerates; every view needs an on-chain path.
 
 - `src/api/axios-instance.ts` (the only client of the reporter REST API) gives every request a deadline
-  (`TRADE_API_TIMEOUT_MS` = 12 s; the unfiltered pool list and asset-stat pass 30 s). The ARC-14 token is shared
-  (`getSharedAuthToken`: one ARC-76 derivation + algod params per algod host, reused 5 min) under a 15 s hang guard -
-  deriving it per request (PBKDF2) in parallel was slow enough on phones to send requests unauthenticated. A hanging reporter used to keep every page empty because no fallback ever ran.
+  (`TRADE_API_TIMEOUT_MS` = 12 s; the unfiltered pool list and asset-stat pass 30 s). The ARC-14 token is NOT
+  under a deadline: it depends only on algod (without which nothing works anyway), and every attempt to bound or
+  share it introduced auth regressions (#108 review). A hanging reporter used to keep every page empty because no fallback ever ran.
 - `src/service/tradeApiHealth.ts`: per-origin (= per-network) circuit breaker. Two consecutive outages of
-  different endpoints (`isTradeApiOutage`: no answer, timeout, 502/503/504 - not 404/429/500, which a running reporter answers) open it
-  for 30 s; meanwhile requests fail at once with `TradeApiUnavailableError` (never counted as a failure); then one
+  different endpoints, or three of one (`isTradeApiOutage`: no answer, timeout, 502/503/504 - not 404/429/500, which a
+  running reporter answers; failures older than the cooldown expire) open it for 30 s - the policy and its accepted
+  trade-offs are written at `tripped`, change them deliberately; meanwhile requests fail at once with `TradeApiUnavailableError` (never counted as a failure); then one
   probe (slot held 40 s) decides, and any HTTP answer closes it. Callers must treat any throw as "fall back", not
   only `isTradeApiConfigured() === false`.
 - Fallbacks never register an asset with guessed decimals: `scripts/algo/algodAssetParams.ts`
   (`fetchAlgodAssetParams`, bounded concurrency, unknown params left out) supplies name/unit/decimals in
   `usePoolPairs` (on-chain path registers unknown pooled assets so the pair dropdown is complete), `AllAssetsView`'s
   on-chain aggregation and `TraderDashboard` (`fetchAlgodAssetParamsCached`: once per network and session, failed ids retried after 30 s,
-  8 s deadline per lookup; the dashboard's 10 s poll never replaces a running load, a refresh asked for meanwhile
-  runs afterwards; a balance whose decimals stay unknown shows `—`). `useRouteParams` resolves a placeholder through
+  8 s deadline per lookup; the dashboard's 10 s poll never starts while a load runs, an explicit refresh / sign-out /
+  account change supersedes it; a failed background load keeps its rows; a balance whose decimals stay unknown shows
+  `—`). Loaders capture the network with their algod client and register nothing after a network switch. `useRouteParams` resolves a placeholder through
   algod before it becomes the trading pair. `AssetsService.ensureCustomAssets` marks an entry created without
   decimals `decimalsUnknown` (`hasKnownDecimals()` is false for it) and replaces it once a source knows them; entries
   persisted by older builds with 0 decimals are flagged once (`biatec.customAssets.version` = 2). Custom assets are
   stored under `asa<id>@<network>` (the `code`/URL stays `asa<id>`) so the same id on two chains never overwrites the
   other. `setPairIfChanged` treats a decimals change as a pair change, and `useRouteParams` pushes a corrected
-  placeholder into the store pair (watching `customAssetsVersion`). Market order and Add Liquidity refuse a side with
-  `decimalsUnknown` (`common.assetDecimalsUnknown`).
+  placeholder into the store pair (watching `customAssetsVersion`). Signing sites (Market order, Add Liquidity, pool swap) go through
+  `scripts/asset/resolveAssetDecimals.ts`: a `decimalsUnknown` side is resolved on algod first and refused
+  (`common.assetDecimalsUnknown`) only if that fails.
 - `AllAssetsView` on-chain fallback runs pool `status()` calls 8 at a time (`scripts/common/mapWithConcurrency.ts`)
   and lists rows whose USD TVL is unknown when their pools hold liquidity (`isExploreAssetVisible`; TVL shows `—`).
 - `AssetInfo.vue`'s pair header resolves the current pair from the top-level route codes (rule 8), not from

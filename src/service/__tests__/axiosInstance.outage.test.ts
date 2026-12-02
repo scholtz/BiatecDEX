@@ -2,11 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios'
 
 const getAuthToken = vi.fn<() => Promise<string>>()
-const invalidateSharedAuthToken = vi.fn()
-vi.mock('@/service/authService', () => ({
-  getSharedAuthToken: () => getAuthToken(),
-  invalidateSharedAuthToken: () => invalidateSharedAuthToken()
-}))
+vi.mock('@/service/authService', () => ({ getAuthToken: () => getAuthToken() }))
 
 import { axiosInstance, TRADE_API_TIMEOUT_MS } from '@/api/axios-instance'
 import { tradeApiBreaker, TradeApiUnavailableError } from '@/service/tradeApiHealth'
@@ -125,39 +121,6 @@ describe('axiosInstance (trade reporter client)', () => {
       const next = vi.fn(ok)
       await axiosInstance({ url: `${base}/api/pool`, adapter: next })
       expect(next).toHaveBeenCalledTimes(1)
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('drops the shared ARC-14 token when the reporter answers 401', async () => {
-    const unauthorized = vi.fn((config: InternalAxiosRequestConfig) =>
-      Promise.reject(
-        new AxiosError('unauthorized', 'ERR_BAD_REQUEST', config, undefined, {
-          status: 401,
-          statusText: '',
-          headers: {},
-          config: { headers: new AxiosHeaders() },
-          data: null
-        })
-      )
-    )
-    invalidateSharedAuthToken.mockClear()
-    await expect(
-      axiosInstance({ url: `${freshBase()}/api/pool`, adapter: unauthorized })
-    ).rejects.toThrow()
-    expect(invalidateSharedAuthToken).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not wait forever for the ARC-14 token (algod hanging)', async () => {
-    vi.useFakeTimers()
-    try {
-      getAuthToken.mockReturnValue(new Promise<string>(() => {}))
-      const adapter = vi.fn(ok)
-      const request = axiosInstance({ url: `${freshBase()}/api/pool`, adapter })
-      await vi.advanceTimersByTimeAsync(20_000)
-      await request
-      expect(adapter).toHaveBeenCalledTimes(1)
     } finally {
       vi.useRealTimers()
     }

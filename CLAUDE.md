@@ -439,11 +439,11 @@ production, otherwise the Biatec chart shows the asset's USD price. A USD-stable
 ## Trade reporter outage (#108)
 
 Trading must work while AVMTradeReporter hangs / refuses / 5xx / answers empty. `api/axios-instance.ts` puts a
-deadline on every reporter request (12 s, pool list / asset-stat 30 s, ARC-14 token 5 s) and a per-network circuit
+deadline on every reporter request (12 s, pool list / asset-stat 30 s; not the ARC-14 token - algod only) and a per-network circuit
 breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 failures of different endpoints -> 30 s fast-fail with
 `TradeApiUnavailableError`, then one probe; any HTTP answer closes it). Fall back on ANY
 throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset params from algod
 (`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).
-The ARC-14 token is shared per algod host for 5 min (`getSharedAuthToken`). Custom assets are stored per network
-(`asa<id>@<network>`); order/deposit forms refuse `decimalsUnknown` sides. Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.
+Custom assets are stored per network (`asa<id>@<network>`); signing sites resolve a `decimalsUnknown` side via
+`scripts/asset/resolveAssetDecimals.ts` and refuse only if algod cannot tell. Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.
 Regression: `playwright/trade-reporter-down.spec.ts`. Details: copilot-instructions.md "Trade reporter outage".

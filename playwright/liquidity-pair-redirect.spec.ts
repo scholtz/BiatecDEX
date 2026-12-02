@@ -214,3 +214,80 @@ test.describe('routed network is applied and the pair resolves on testnet', () =
     await expect(mainnetItem.locator('.pi-check')).toHaveCount(0)
   })
 })
+
+/**
+ * #108: an asset registered while the trade reporter was down carries decimalsUnknown
+ * (decimals stored as 0). Opening its pair resolves it on algod, the corrected entry is
+ * pushed into the store pair (setPairIfChanged now compares decimals; useRouteParams
+ * watches the registry) - and the page must still settle, not ping-pong between the
+ * placeholder and the corrected asset.
+ */
+test.describe('a decimals placeholder is corrected without a navigation loop', () => {
+  test('goBTC placeholder on mainnet resolves to 8 decimals and the page settles', async ({
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await page.addInitScript(() => {
+      // AddLiquidity's debug handle (window.__ADD_LIQUIDITY_DEBUG) exposes the store.
+      ;(window as unknown as { Cypress: object }).Cypress = {}
+      window.localStorage.setItem('biatec.customAssets.version', '2')
+      window.localStorage.setItem(
+        'biatec.customAssets',
+        JSON.stringify({
+          'asa386192725@mainnet-v1.0': {
+            assetId: 386192725,
+            name: 'Asset #386192725',
+            symbol: 'asa386192725',
+            code: 'asa386192725',
+            decimals: 0,
+            decimalsUnknown: true,
+            isCurrency: false,
+            isAsa: true,
+            isArc200: false,
+            quotes: [1, 10, 100, 1000],
+            network: 'mainnet-v1.0',
+            precision: 1
+          }
+        })
+      )
+      window.__navCount = 0
+      for (const fn of ['pushState', 'replaceState'] as const) {
+        const original = history[fn].bind(history)
+        history[fn] = ((...args: Parameters<History['pushState']>) => {
+          window.__navCount = (window.__navCount ?? 0) + 1
+          return original(...args)
+        }) as History['pushState']
+      }
+    })
+
+    await page.goto('/en/liquidity/mainnet-v1.0/asa386192725/ALGO', {
+      waitUntil: 'domcontentloaded'
+    })
+
+    // The pair asset ends up with goBTC's real 8 decimals, no longer flagged.
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const debug = (
+              window as unknown as {
+                __ADD_LIQUIDITY_DEBUG?: {
+                  store: {
+                    state: { pair: { asset: { decimals: number; decimalsUnknown?: boolean } } }
+                  }
+                }
+              }
+            ).__ADD_LIQUIDITY_DEBUG
+            const asset = debug?.store.state.pair.asset
+            return asset ? `${asset.decimals}:${asset.decimalsUnknown === true}` : 'none'
+          }),
+        { timeout: 60_000 }
+      )
+      .toBe('8:false')
+
+    await page.waitForTimeout(4000)
+    const navCount = await page.evaluate(() => window.__navCount ?? 0)
+    expect(navCount, `router performed ${navCount} history updates — loop`).toBeLessThan(10)
+  })
+})

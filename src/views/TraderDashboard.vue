@@ -75,8 +75,6 @@ const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
 let loadInFlight = false
 const ACCOUNT_LOAD_TIMEOUT_MS = 15_000
-let reloadAfterCurrent = false
-let unmounted = false
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -285,15 +283,10 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     return
   }
 
-  // A background poll never cancels a load still running: with a slow (or hanging) trade
-  // reporter a load can outlast the 10 s poll, and replacing it each time meant it never
-  // finished (and the first load's skeleton never cleared).
-  if (!showLoading && loadInFlight) {
-    // ...but an explicit refresh asked for meanwhile (e.g. after a swap) runs once it
-    // finishes; the interval poll does not queue one (it would reload back to back).
-    if (explicitRefresh) reloadAfterCurrent = true
-    return
-  }
+  // Two rules: the interval poll never starts while a load runs (with a slow or hanging
+  // trade reporter a load can outlast the 10 s poll; replacing it each time meant it never
+  // finished). An explicit refresh (button, after a swap) supersedes the running load.
+  if (!showLoading && !explicitRefresh && loadInFlight) return
   const requestId = ++loadToken.value
   if (showLoading) {
     state.isLoading = true
@@ -303,6 +296,9 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
 
   try {
     const algod = getAlgodClient(activeNetworkConfig.value)
+    // Captured with the algod client: a network switch during this load must not file
+    // one chain's asset params (cache, registry) under the other chain.
+    const network = store.state.env
     // Bounded: a load that never finishes would block every later poll and refresh.
     const account = await withTimeout(
       algod.accountInformation(authStore.account).do(),
@@ -324,7 +320,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       name: managedAlgo?.name ?? 'Algorand',
       symbol: managedAlgo?.symbol ?? managedAlgo?.code ?? 'ALGO',
       code: managedAlgo?.code,
-      network: managedAlgo?.network ?? store.state.env
+      network: managedAlgo?.network ?? network
     })
 
     const accountAssets = Array.isArray(account?.assets) ? account.assets : []
@@ -342,7 +338,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
         name: managed?.name ?? `#${assetId}`,
         symbol: managed?.symbol ?? managed?.code ?? unitName ?? '',
         code: managed?.code,
-        network: managed?.network ?? store.state.env
+        network: managed?.network ?? network
       })
     }
 
@@ -400,7 +396,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       // Blocking on purpose: rendering first would show 0-decimal balances for a moment.
       // Cached per network for the session, so the 10 s poll does not re-query algod.
       const params = await fetchAlgodAssetParamsCached(
-        store.state.env,
+        network,
         algod,
         needParams.map((row) => row.assetId)
       )
@@ -418,6 +414,9 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       }
     }
 
+    // Nothing is registered from a superseded load or after a network switch.
+    if (requestId !== loadToken.value || network !== store.state.env) return
+
     // Correct placeholders stored without decimals (from algod or the reporter's
     // valuation, whichever described the asset), so every screen gets them right.
     const corrections = nextAssets.flatMap((row) => {
@@ -427,7 +426,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       return [
         {
           assetId: row.assetId,
-          network: store.state.env,
+          network: network,
           name: row.name,
           unitName: row.symbol || undefined,
           decimals: row.decimals
@@ -462,8 +461,9 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       return a.name.localeCompare(b.name)
     })
 
-    // A newer load (or a sign-out) took over meanwhile: do not write this account's rows.
-    if (requestId !== loadToken.value) return
+    // A newer load (or a sign-out, or a network switch) took over meanwhile: do not
+    // write this account's rows.
+    if (requestId !== loadToken.value || network !== store.state.env) return
     state.valuationsUnavailable = valuationsFailed
     state.assets = nextAssets
     await nextTick()
@@ -473,16 +473,13 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       return
     }
     state.error = error instanceof Error ? error.message : String(error)
-    state.assets = []
+    // A failed background load keeps the rows already shown.
+    if (showLoading) state.assets = []
   } finally {
     if (requestId === loadToken.value) {
       // The latest load clears the skeleton, whichever load showed it.
       state.isLoading = false
       loadInFlight = false
-      if (reloadAfterCurrent && !unmounted) {
-        reloadAfterCurrent = false
-        void loadAccountAssets(false, true)
-      }
     }
   }
 }
@@ -518,7 +515,6 @@ watch(
       // Cancel a load still in flight, or it would write the old account's holdings back.
       loadToken.value++
       loadInFlight = false
-      reloadAfterCurrent = false
       // the cancelled load can no longer clear these
       state.isLoading = false
       state.valuationsUnavailable = false
@@ -565,7 +561,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  unmounted = true
   if (intervalId) {
     clearInterval(intervalId)
   }

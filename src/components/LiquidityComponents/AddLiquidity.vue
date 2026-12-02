@@ -56,6 +56,7 @@ import {
   type FullConfig
 } from 'biatec-concentrated-liquidity-amm'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
 import algosdk from 'algosdk'
 import { AssetsService } from '@/service/AssetsService'
 import { useAnimationFrameCoalescedRef } from '@/composables/useAnimationFrameCoalescedRef'
@@ -3610,25 +3611,25 @@ const buildReviewSummary = async (): Promise<AddLiquidityReviewModel | null> => 
   }
 }
 
-// Entry point from the UI button: build the summary and open the review dialog.
-// The actual signing only happens after the user confirms.
 // A placeholder asset whose decimals could not be read (#108) would scale the deposit
 // wrongly. Checked on the very objects every deposit path scales with (resolved from the
-// route codes, not store.state.pair), before the review and again before signing.
-// An entry of another network (getAsset's same-id fallback) counts as unknown too -
-// except the native asset (id 0), which is the same on every chain.
-const unknownDecimalsAsset = () =>
-  [
-    AssetsService.getAsset(store.state.assetCode, store.state.env),
-    AssetsService.getAsset(store.state.currencyCode, store.state.env)
-  ].find(
-    (a) =>
-      a?.decimalsUnknown === true ||
-      (!!a && Number(a.assetId) !== 0 && a.network !== store.state.env)
-  )
+// route codes, not store.state.pair): a placeholder is resolved on algod (correcting the
+// registry those paths read), and the side that stays unknown is returned - the caller
+// refuses. Runs before the review and again before signing.
+const unresolvedDecimalsAsset = async (): Promise<IAsset | undefined> => {
+  const env = store.state.env
+  const algod = getAlgodClient(activeNetworkConfig.value)
+  for (const code of [store.state.assetCode, store.state.currencyCode]) {
+    const asset = AssetsService.getAsset(code, env)
+    if ((await resolveAssetDecimals(asset, env, algod)) === null) return asset
+  }
+  return undefined
+}
 
+// Entry point from the UI button: build the summary and open the review dialog.
+// The actual signing only happens after the user confirms.
 const addLiquidityClick = async () => {
-  const unknownAsset = unknownDecimalsAsset()
+  const unknownAsset = await unresolvedDecimalsAsset()
   if (unknownAsset) {
     toast.add({
       severity: 'error',
@@ -3671,8 +3672,8 @@ const onReviewConfirm = async () => {
 
 const executeAddLiquidity = async () => {
   try {
-    // Re-checked right before signing (see unknownDecimalsAsset).
-    const unknownSide = unknownDecimalsAsset()
+    // Re-checked right before signing (see unresolvedDecimalsAsset).
+    const unknownSide = await unresolvedDecimalsAsset()
     if (unknownSide) {
       throw new Error(t('common.assetDecimalsUnknown', { asset: unknownSide.name }))
     }

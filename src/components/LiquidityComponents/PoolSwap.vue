@@ -17,6 +17,7 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import algosdk from 'algosdk'
 import { AssetsService } from '../../service/AssetsService'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useTransactionSigner } from '@/composables/useTransactionSigner'
 import type { TransactionSignerAccount } from '@algorandfoundation/algokit-utils/types/account'
@@ -30,6 +31,9 @@ const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
+// Declared before any (async) loader uses it - see CLAUDE.md anti-freeze rule 7.
+const poolSwapAlgod = () =>
+  new algosdk.Algodv2(store.state.algodToken ?? '', store.state.algodHost, store.state.algodPort)
 const props = defineProps<{
   class?: string
 }>()
@@ -238,6 +242,18 @@ const loadPool = async () => {
     state.lpToken = stateGlobal.assetLp ?? 0n
     state.assetA = AssetsService.getAssetById(stateGlobal.assetA ?? 0n, store.state.env)
     state.assetB = AssetsService.getAssetById(stateGlobal.assetB ?? 0n, store.state.env)
+    // A decimals placeholder (#108) is resolved on algod right away (amounts and the
+    // quote scale by it); one that stays unknown is refused in executeSwapClick.
+    if (state.assetA?.decimalsUnknown || state.assetB?.decimalsUnknown) {
+      const env = store.state.env
+      const algod = poolSwapAlgod()
+      const [a, b] = await Promise.all([
+        resolveAssetDecimals(state.assetA, env, algod),
+        resolveAssetDecimals(state.assetB, env, algod)
+      ])
+      if (a) state.assetA = a
+      if (b) state.assetB = b
+    }
     if (
       stateGlobal.assetA !== undefined &&
       stateGlobal.assetB !== undefined &&
@@ -439,6 +455,14 @@ const executeSwapClick = async () => {
     }
     if (state.pool?.assetA === undefined || state.pool?.assetB === undefined || !state.lpToken) {
       throw new Error(t('components.poolSwap.errorPoolAssetsNotFound'))
+    }
+    // Never sign with a guessed scale: resolve a decimals placeholder (#108) or refuse.
+    for (const side of ['assetA', 'assetB'] as const) {
+      const resolved = await resolveAssetDecimals(state[side], store.state.env, poolSwapAlgod())
+      if (resolved === null) {
+        throw new Error(t('common.assetDecimalsUnknown', { asset: state[side]?.name ?? '' }))
+      }
+      if (resolved) state[side] = resolved
     }
     // `!state.quoteToReceive` would also be true for a quote that legitimately
     // resolved to 0n (e.g. an amount too small to produce any output at the

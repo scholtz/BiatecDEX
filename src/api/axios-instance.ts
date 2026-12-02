@@ -1,5 +1,5 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
-import { getSharedAuthToken, invalidateSharedAuthToken } from '../service/authService'
+import { getAuthToken } from '../service/authService'
 import {
   isTradeApiOutage,
   tradeApiBreaker,
@@ -12,13 +12,6 @@ import {
  * payload (asset-stat, ~2 MB) pass a longer `timeout` explicitly.
  */
 export const TRADE_API_TIMEOUT_MS = 12_000
-
-/**
- * Hang guard for the shared ARC-14 token (algod round trip + one ARC-76 derivation, which
- * can take a few seconds on a phone): generous, it only stops a hanging algod from stalling
- * every request.
- */
-const AUTH_TOKEN_TIMEOUT_MS = 15_000
 
 // A shared axios instance used by the generated client and service/tradeApi.ts - i.e. only
 // for the trade reporter (AVMTradeReporter) API.
@@ -38,21 +31,6 @@ const urlOf = (config: AxiosRequestConfig): URL | null => {
 }
 const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.origin ?? null
 
-const withDeadline = <T>(promise: Promise<T>, ms: number): Promise<T> =>
-  new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timed out')), ms)
-    promise.then(
-      (value) => {
-        clearTimeout(timer)
-        resolve(value)
-      },
-      (error) => {
-        clearTimeout(timer)
-        reject(error)
-      }
-    )
-  })
-
 instance.interceptors.request.use(async (cfg) => {
   // A reporter that just failed is skipped for a cooldown, so callers reach their
   // on-chain fallback at once instead of each waiting for its own timeout.
@@ -63,10 +41,9 @@ instance.interceptors.request.use(async (cfg) => {
   // Attach ARC-0014 Authorization automatically, unless the caller set one.
   if (!cfg.headers.has('Authorization')) {
     try {
-      cfg.headers.set(
-        'Authorization',
-        await withDeadline(getSharedAuthToken(), AUTH_TOKEN_TIMEOUT_MS)
-      )
+      // Not under the request deadline: the token depends only on algod (not on the
+      // reporter), and without algod neither the fallbacks nor trading work anyway.
+      cfg.headers.set('Authorization', await getAuthToken())
     } catch {
       // ignore token failures; request proceeds unauthenticated
     }
@@ -90,8 +67,6 @@ instance.interceptors.response.use(
       // Any other HTTP answer (404, 401, ...) proves the reporter is reachable: close the
       // breaker, or a probe answered with a 4xx would keep it half-open.
       else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)
-      // A rejected ARC-14 token is not reused for the rest of its cache lifetime.
-      if (error.response?.status === 401) invalidateSharedAuthToken()
     }
     return Promise.reject(error)
   }

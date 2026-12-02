@@ -95,3 +95,21 @@ test('a signed-in user can build a market order while the reporter hangs', async
   await expect(signDialog).toBeVisible({ timeout: 120_000 })
   await page.keyboard.press('Escape')
 })
+
+test('the trader dashboard shows the portfolio while the reporter hangs', async ({ page }) => {
+  test.setTimeout(240_000)
+  const email = process.env.AUTH_TEST_EMAIL ?? 'testtesttest@biatec.io'
+  const password = process.env.AUTH_TEST_PASSWORD ?? 'testtesttest@biatec.io'
+  await prepare(page)
+  await breakReporter(page, 'hang')
+  await page.goto('/en/trader', { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => !!window.__authStore, undefined, { timeout: 60_000 })
+  await login(page, email, password)
+
+  // Balances come from algod; without USD prices the dashboard says why instead of
+  // staying on its skeleton (the load used to wait for the reporter forever).
+  await expect(page.locator('[data-cy="trader-valuations-unavailable"]')).toBeVisible({
+    timeout: 90_000
+  })
+  await expect(page.getByRole('cell', { name: /algo/i }).first()).toBeVisible()
+})

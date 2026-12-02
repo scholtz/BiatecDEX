@@ -62,6 +62,39 @@ describe('createTradeApiBreaker', () => {
 
   // Review finding: one slow endpoint on a slow connection (e.g. two trade-history pages
   // timing out) must not mark the whole reporter down.
+  // Review finding: two failures an hour apart are not an outage.
+  it('forgets failures older than the cooldown', () => {
+    let now = 0
+    const breaker = createTradeApiBreaker({
+      cooldownMs: 30_000,
+      failureThreshold: 2,
+      now: () => now
+    })
+    breaker.recordFailure('a', '/api/pool')
+    now += 60 * 60_000
+    breaker.recordFailure('a', '/api/asset')
+    expect(breaker.isOpen('a')).toBe(false)
+    breaker.recordFailure('a', '/api/trade')
+    expect(breaker.isOpen('a')).toBe(true)
+  })
+
+  it('a failed probe re-opens it even though the probe comes after the cooldown', () => {
+    let now = 0
+    const breaker = createTradeApiBreaker({
+      cooldownMs: 30_000,
+      failureThreshold: 2,
+      now: () => now
+    })
+    breaker.recordFailure('a', '/api/pool')
+    breaker.recordFailure('a', '/api/asset')
+    now += 30_000
+    expect(breaker.tryAcquire('a')).toBe(true)
+    now += 12_000 // the probe times out
+    breaker.recordFailure('a', '/api/pool')
+    expect(breaker.isOpen('a')).toBe(true)
+    expect(breaker.tryAcquire('a')).toBe(false)
+  })
+
   it('needs one more failure when only one endpoint keeps failing', () => {
     const breaker = createTradeApiBreaker({ failureThreshold: 2, now: () => 0 })
     breaker.recordFailure('a', '/api/trade')

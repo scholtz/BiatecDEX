@@ -685,6 +685,9 @@ const loadAllAssets = async (showLoading = true) => {
     }
 
     const algod = getAlgodClient(activeNetworkConfig.value)
+    // Captured with the algod client: a network switch during this load must not file
+    // one chain's asset params (cache, registry) under the other chain.
+    const network = store.state.env
 
     // Get all pools with empty assetId (0) to get all pools
     const allPools = await getPools({
@@ -835,6 +838,12 @@ const loadAllAssets = async (showLoading = true) => {
         console.error('Error fetching valuations:', valuationError)
       }
     }
+    // Superseded, or the network changed meanwhile (the valuations may be the new
+    // network's): register nothing from this load.
+    if (requestId !== loadToken.value || network !== store.state.env) {
+      if (shouldShowLoader) state.isLoading = false
+      return
+    }
 
     // Assets neither the catalog nor the reporter knows (reporter down): read their
     // params from algod - a guessed 0 decimals would mis-scale every amount (#108).
@@ -846,7 +855,7 @@ const loadAllAssets = async (showLoading = true) => {
     )
     if (needAlgod.length > 0) {
       try {
-        const found = await fetchAlgodAssetParamsCached(store.state.env, algod, needAlgod)
+        const found = await fetchAlgodAssetParamsCached(network, algod, needAlgod)
         found.forEach((params, id) => algodParams.set(id, params))
       } catch (paramsError) {
         console.error('Error fetching asset params from algod:', paramsError)
@@ -905,7 +914,7 @@ const loadAllAssets = async (showLoading = true) => {
       // row's code resolves for its actions and the next source that knows them corrects it.
       missingAssetInputs.push({
         assetId,
-        network: store.state.env,
+        network: network,
         name: meta.name ?? undefined,
         unitName: meta.unitName ?? undefined,
         decimals: meta.decimals

@@ -51,6 +51,7 @@ interface BreakerEntry {
   failures: number
   /** endpoints among those failures: one slow endpoint alone is not an outage */
   endpoints: Set<string>
+  lastFailureAt: number
   openUntil: number
   probeStartedAt: number | null
 }
@@ -68,8 +69,15 @@ export const createTradeApiBreaker = (
   // of a page load at once, so the second consecutive failure - of a different endpoint
   // (one slow endpoint on a slow link is not an outage) - opens the breaker.
   const failureThreshold = Math.max(1, options.failureThreshold ?? 2)
-  // A single endpoint failing again and again (e.g. sequential chunks of one call) also
-  // trips it, just later.
+  // POLICY - accepted trade-offs, frozen after several review rounds (#108):
+  // - counts only "reporter unreachable" signals (no answer, timeout, 502/503/504); a
+  //   running reporter's 404/429/500 never opens it, and any HTTP answer closes it;
+  // - opens on 2 consecutive failures of different endpoints, or 3 of the same one (a
+  //   slow link timing out one big call is not an outage, a reporter hanging on it is);
+  // - failures older than the cooldown are forgotten (two failures an hour apart are
+  //   not an outage);
+  // - a false trip only costs 30 s on the (correct, slower) on-chain path, a missed
+  //   outage costs a 12 s wait per request - so it errs towards tripping.
   const sameEndpointThreshold = failureThreshold + 1
   const tripped = (entry: BreakerEntry | undefined): boolean =>
     !!entry &&
@@ -97,13 +105,19 @@ export const createTradeApiBreaker = (
       entries.delete(key)
     },
     recordFailure(key, endpoint = '') {
-      const previous = entries.get(key)
+      const t = now()
+      const stored = entries.get(key)
+      // A failure older than the cooldown does not count towards a new one - unless the
+      // breaker is already open (a failed probe comes after the cooldown and must re-open).
+      const previous =
+        stored && (tripped(stored) || t - stored.lastFailureAt <= cooldownMs) ? stored : undefined
       const endpoints = new Set(previous?.endpoints ?? [])
       endpoints.add(endpoint)
       entries.set(key, {
         failures: (previous?.failures ?? 0) + 1,
         endpoints,
-        openUntil: now() + cooldownMs,
+        lastFailureAt: t,
+        openUntil: t + cooldownMs,
         probeStartedAt: null
       })
     },

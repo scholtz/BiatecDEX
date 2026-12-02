@@ -18,6 +18,7 @@ import errorMessage from '@/scripts/common/errorMessage'
 import prepareSwapTransactions from '@/scripts/folks/prepareSwapTransactions'
 import fetchFolksSwapQuote from '@/scripts/folks/fetchFolksSwapQuote'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
 import { useToast } from 'primevue/usetoast'
 import initPriceDecimals from '@/scripts/asset/initPriceDecimals'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
@@ -154,18 +155,25 @@ const executeClick = async (type: 'buy' | 'sell') => {
     }
 
     // A placeholder asset whose decimals could not be read (#108) would scale every
-    // amount wrongly: refuse to build the order until they are known.
-    const unknownSide = [store.state.pair.asset, store.state.pair.currency].find(
-      (a) => a.decimalsUnknown === true
-    )
-    if (unknownSide) {
+    // amount wrongly: resolve it on algod now, and refuse only if that fails.
+    const pairAsset = store.state.pair.asset
+    const pairCurrency = store.state.pair.currency
+    const algodForDecimals = getAlgodClient(activeNetworkConfig.value)
+    const [resolvedAsset, resolvedCurrency] = await Promise.all([
+      resolveAssetDecimals(pairAsset, store.state.env, algodForDecimals),
+      resolveAssetDecimals(pairCurrency, store.state.env, algodForDecimals)
+    ])
+    if (!resolvedAsset || !resolvedCurrency) {
       toast.add({
         severity: 'error',
-        detail: t('common.assetDecimalsUnknown', { asset: unknownSide.name }),
+        detail: t('common.assetDecimalsUnknown', {
+          asset: (resolvedAsset ? pairCurrency : pairAsset).name
+        }),
         life: 8000
       })
       return
     }
+    currency.decimals = resolvedCurrency.decimals
 
     if (store.state.quantity <= 0) {
       toast.add({
@@ -197,7 +205,7 @@ const executeClick = async (type: 'buy' | 'sell') => {
         sender,
         assetId: store.state.pair.asset.assetId,
         currencyId: store.state.pair.currency.assetId,
-        assetDecimals: store.state.pair.asset.decimals,
+        assetDecimals: resolvedAsset.decimals,
         currencyDecimals: currency.decimals,
         limitPrice: store.state.price,
         slippageBps: store.state.slippage,
