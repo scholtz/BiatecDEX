@@ -17,6 +17,7 @@ import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
+import { storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
 import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
 import { withTimeout } from '@/scripts/common/withTimeout'
 import { isTradeApiOutage, TradeApiUnavailableError } from '@/service/tradeApiHealth'
@@ -296,9 +297,10 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
 
   try {
     const algod = getAlgodClient(activeNetworkConfig.value)
-    // Captured with the algod client: a network switch during this load must not file
-    // one chain's asset params (cache, registry) under the other chain.
+    // Captured together (setChain sets both at once): a network switch during this load
+    // must not file one chain's asset params (cache, registry) under the other chain.
     const network = store.state.env
+    const metaAlgod = storeAlgod(store.state)
     // Bounded: a load that never finishes would block every later poll and refresh.
     const account = await withTimeout(
       algod.accountInformation(authStore.account).do(),
@@ -397,7 +399,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
       // Cached per network for the session, so the 10 s poll does not re-query algod.
       const params = await fetchAlgodAssetParamsCached(
         network,
-        algod,
+        metaAlgod,
         needParams.map((row) => row.assetId)
       )
       if (requestId !== loadToken.value) return

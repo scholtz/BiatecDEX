@@ -34,6 +34,7 @@ import {
   type AppPoolInfo
 } from 'biatec-concentrated-liquidity-amm'
 import { getDummySigner } from '@/scripts/algo/getDummySigner'
+import { storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
 import { fetchAlgodAssetParamsCached, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { mapWithConcurrency } from '@/scripts/common/mapWithConcurrency'
 import { isExploreAssetVisible } from '@/scripts/asset/minTvl'
@@ -685,9 +686,10 @@ const loadAllAssets = async (showLoading = true) => {
     }
 
     const algod = getAlgodClient(activeNetworkConfig.value)
-    // Captured with the algod client: a network switch during this load must not file
-    // one chain's asset params (cache, registry) under the other chain.
+    // Captured together (setChain sets both at once): a network switch during this load
+    // must not file one chain's asset params (cache, registry) under the other chain.
     const network = store.state.env
+    const metaAlgod = storeAlgod(store.state)
 
     // Get all pools with empty assetId (0) to get all pools
     const allPools = await getPools({
@@ -855,7 +857,7 @@ const loadAllAssets = async (showLoading = true) => {
     )
     if (needAlgod.length > 0) {
       try {
-        const found = await fetchAlgodAssetParamsCached(network, algod, needAlgod)
+        const found = await fetchAlgodAssetParamsCached(network, metaAlgod, needAlgod)
         found.forEach((params, id) => algodParams.set(id, params))
       } catch (paramsError) {
         console.error('Error fetching asset params from algod:', paramsError)

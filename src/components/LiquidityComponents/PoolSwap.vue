@@ -17,7 +17,7 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import algosdk from 'algosdk'
 import { AssetsService } from '../../service/AssetsService'
-import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { resolveAssetDecimals, storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useTransactionSigner } from '@/composables/useTransactionSigner'
 import type { TransactionSignerAccount } from '@algorandfoundation/algokit-utils/types/account'
@@ -32,8 +32,7 @@ const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
 // Declared before any (async) loader uses it - see CLAUDE.md anti-freeze rule 7.
-const poolSwapAlgod = () =>
-  new algosdk.Algodv2(store.state.algodToken ?? '', store.state.algodHost, store.state.algodPort)
+const poolSwapAlgod = () => storeAlgod(store.state)
 const props = defineProps<{
   class?: string
 }>()
@@ -456,13 +455,13 @@ const executeSwapClick = async () => {
     if (state.pool?.assetA === undefined || state.pool?.assetB === undefined || !state.lpToken) {
       throw new Error(t('components.poolSwap.errorPoolAssetsNotFound'))
     }
-    // Never sign with a guessed scale: resolve a decimals placeholder (#108) or refuse.
-    for (const side of ['assetA', 'assetB'] as const) {
-      const resolved = await resolveAssetDecimals(state[side], store.state.env, poolSwapAlgod())
-      if (resolved === null) {
-        throw new Error(t('common.assetDecimalsUnknown', { asset: state[side]?.name ?? '' }))
-      }
-      if (resolved) state[side] = resolved
+    // Never sign with a guessed scale (#108). The decimals are resolved in loadPool, with
+    // the pool balances and the quote computed from them; correcting them here would
+    // leave that quote stale - so refuse, and reload the pool for the next attempt.
+    const unknownSide = [state.assetA, state.assetB].find((a) => a?.decimalsUnknown === true)
+    if (unknownSide) {
+      void loadPool()
+      throw new Error(t('common.assetDecimalsUnknown', { asset: unknownSide.name }))
     }
     // `!state.quoteToReceive` would also be true for a quote that legitimately
     // resolved to 0n (e.g. an amount too small to produce any output at the

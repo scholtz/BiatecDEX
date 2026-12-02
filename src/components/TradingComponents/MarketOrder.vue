@@ -18,7 +18,7 @@ import errorMessage from '@/scripts/common/errorMessage'
 import prepareSwapTransactions from '@/scripts/folks/prepareSwapTransactions'
 import fetchFolksSwapQuote from '@/scripts/folks/fetchFolksSwapQuote'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
-import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { resolveAssetDecimals, storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
 import { useToast } from 'primevue/usetoast'
 import initPriceDecimals from '@/scripts/asset/initPriceDecimals'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
@@ -158,11 +158,14 @@ const executeClick = async (type: 'buy' | 'sell') => {
     // amount wrongly: resolve it on algod now, and refuse only if that fails.
     const pairAsset = store.state.pair.asset
     const pairCurrency = store.state.pair.currency
-    const algodForDecimals = getAlgodClient(activeNetworkConfig.value)
+    // Busy from the first await on, or a second click during the lookup sends twice.
+    state.executing = true
     const [resolvedAsset, resolvedCurrency] = await Promise.all([
-      resolveAssetDecimals(pairAsset, store.state.env, algodForDecimals),
-      resolveAssetDecimals(pairCurrency, store.state.env, algodForDecimals)
-    ])
+      resolveAssetDecimals(pairAsset, store.state.env, storeAlgod(store.state)),
+      resolveAssetDecimals(pairCurrency, store.state.env, storeAlgod(store.state))
+    ]).finally(() => {
+      state.executing = false
+    })
     if (!resolvedAsset || !resolvedCurrency) {
       toast.add({
         severity: 'error',

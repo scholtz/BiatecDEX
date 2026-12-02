@@ -83,8 +83,8 @@ export const createTradeApiBreaker = (
     !!entry &&
     entry.failures >= failureThreshold &&
     (failureThreshold === 1 || entry.endpoints.size >= 2 || entry.failures >= sameEndpointThreshold)
-  // Longest a probe may legitimately run (the 30 s large-payload deadline + the 15 s
-  // ARC-14 token guard) before its slot is handed to another request.
+  // Longest a probe may legitimately run (the 30 s large-payload deadline plus the ARC-14
+  // token's algod round trip) before its slot is handed to another request.
   const probeTimeoutMs = options.probeTimeoutMs ?? 50_000
   const now = options.now ?? (() => Date.now())
   const entries = new Map<string, BreakerEntry>()
