@@ -11,7 +11,6 @@ import { useAppStore } from '@/stores/app'
 import AssetLogo from '@/components/AssetLogo.vue'
 import { useI18n } from 'vue-i18n'
 import { useNetwork } from '@txnlab/use-wallet-vue'
-import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import {
   fetchTradeAssets,
   fetchAssetStats,
@@ -447,7 +446,7 @@ const mapAssetStatToRow = (stat: AssetStat): AssetRow | null => {
   // No call when nothing could change (known decimals, or a placeholder this stat cannot
   // correct either): ensureCustomAsset is O(catalog) per call.
   const asset =
-    hasKnownDecimals(catalogAsset) || (catalogAsset && stat.decimals === undefined)
+    hasKnownDecimals(catalogAsset) || (catalogAsset && stat.decimals == null)
       ? catalogAsset
       : AssetsService.ensureCustomAsset({
           assetId,
@@ -688,7 +687,6 @@ const loadAllAssets = async (showLoading = true) => {
       throw new Error('Pool Provider App ID is not set in the store.')
     }
 
-    const algod = getAlgodClient(activeNetworkConfig.value)
     // Captured together (setChain sets both at once): a network switch during this load
     // must not file one chain's asset params (cache, registry) under the other chain.
     const network = store.state.env
@@ -696,7 +694,8 @@ const loadAllAssets = async (showLoading = true) => {
 
     // Get all pools with empty assetId (0) to get all pools
     const allPools = await getPools({
-      algod: algod,
+      // the env's algod, like the asset params below: one chain per load
+      algod: metaAlgod,
       assetId: 0n,
       poolProviderAppId: store.state.clientPP.appId
     })

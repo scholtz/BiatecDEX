@@ -1,9 +1,9 @@
 import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import algosdk from 'algosdk'
 import { useAppStore } from '@/stores/app'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import type { IAsset } from '@/interface/IAsset'
 import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
@@ -78,16 +78,12 @@ export function useRouteParams() {
       if (lookupId !== null) {
         let params: AlgodAssetParams | undefined
         try {
-          const algod = new algosdk.Algodv2(
-            store.state.algodToken ?? '',
-            store.state.algodHost,
-            store.state.algodPort
-          )
           // Uncached on purpose: an interactive navigation retries algod every time.
-          params = (await fetchAlgodAssetParams(algod, [lookupId])).get(lookupId)
+          params = (await fetchAlgodAssetParams(algodForEnv(store.state), [lookupId])).get(lookupId)
         } catch (e) {
           console.error(`Failed to load asset ${lookupId} from algod (${network})`, e)
         }
+        if (!params) console.error(`Asset ${lookupId} params unavailable from algod (${network})`)
         if (params) {
           return AssetsService.ensureCustomAsset({
             assetId: lookupId,

@@ -236,13 +236,13 @@ const extractUnitName = (raw: RawAssetLike): string | undefined => {
   return undefined
 }
 
-// Set by fetchValuations when some (not all) chunks failed; read right after the call.
-let valuationsPartial = false
-const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
-  valuationsPartial = false
+// `partial`: some (not all) chunks failed - the caller still shows the USD notice.
+const fetchValuations = async (
+  ids: number[]
+): Promise<{ valuations: BiatecAsset[]; partial: boolean }> => {
   // Only the trade API has USD valuations; skip entirely when it is not
   // configured for the active network (avoids mainnet metadata leaking in).
-  if (!isTradeApiConfigured(store.state.env)) return []
+  if (!isTradeApiConfigured(store.state.env)) return { valuations: [], partial: false }
   const chunkSize = 20
   const aggregated: BiatecAsset[] = []
   // Each chunk settles on its own: one failing chunk (or the breaker opening midway)
@@ -259,9 +259,7 @@ const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
     }
   }
   if (lastError && aggregated.length === 0) throw lastError
-  // Some chunks missing: the caller still shows the "USD prices unavailable" notice.
-  if (lastError) valuationsPartial = true
-  return aggregated
+  return { valuations: aggregated, partial: lastError !== null }
 }
 
 const ensureSelections = () => {
@@ -358,7 +356,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     let valuationsFailed = false
     if (idsForValuation.length > 0) {
       try {
-        const valuations = await fetchValuations(idsForValuation)
+        const { valuations, partial: valuationsPartial } = await fetchValuations(idsForValuation)
         // Partly missing, or an empty answer (reporter warming up) for ids we asked about.
         // (A network without a reporter has no USD prices at all - nothing "temporary".)
         valuationsFailed =

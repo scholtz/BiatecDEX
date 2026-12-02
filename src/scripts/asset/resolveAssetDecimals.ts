@@ -27,3 +27,29 @@ export const resolveAssetDecimals = async (
     decimals: params.decimals
   })
 }
+
+/**
+ * The asset with id `assetId` on `network`, with known decimals: from the registry (an
+ * entry of another network with the same id does not count), else from algod (and
+ * registered). `null` when algod cannot tell - the caller must not sign.
+ */
+export const resolveAssetById = async (
+  assetId: number | bigint,
+  network: string,
+  algod: algosdk.Algodv2
+): Promise<IAsset | null> => {
+  const known = AssetsService.getAssetById(assetId, network)
+  const onNetwork =
+    known && (Number(known.assetId) === 0 || known.network === network) ? known : undefined
+  if (onNetwork) return (await resolveAssetDecimals(onNetwork, network, algod)) ?? null
+  const id = Number(assetId)
+  const params = (await fetchAlgodAssetParams(algod, [id])).get(id)
+  if (!params) return null
+  return AssetsService.ensureCustomAsset({
+    assetId: id,
+    network,
+    name: params.name,
+    unitName: params.unitName,
+    decimals: params.decimals
+  })
+}

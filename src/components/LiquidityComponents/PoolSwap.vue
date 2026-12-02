@@ -17,7 +17,7 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import algosdk from 'algosdk'
 import { AssetsService } from '../../service/AssetsService'
-import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { resolveAssetById } from '@/scripts/asset/resolveAssetDecimals'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useTransactionSigner } from '@/composables/useTransactionSigner'
@@ -242,14 +242,18 @@ const loadPool = async () => {
     state.lpToken = stateGlobal.assetLp ?? 0n
     state.assetA = AssetsService.getAssetById(stateGlobal.assetA ?? 0n, store.state.env)
     state.assetB = AssetsService.getAssetById(stateGlobal.assetB ?? 0n, store.state.env)
-    // A decimals placeholder (#108) is resolved on algod right away (amounts and the
-    // quote scale by it); one that stays unknown is refused in executeSwapClick.
-    if (state.assetA?.decimalsUnknown || state.assetB?.decimalsUnknown) {
-      const env = store.state.env
+    // An asset this device has never registered (likely while the trade reporter is
+    // down), another network's entry for the id, or a decimals placeholder (#108) is
+    // resolved on algod right away - amounts and the quote scale by it. One that stays
+    // unknown is refused in executeSwapClick.
+    const env = store.state.env
+    const needsLookup = (a: IAsset | undefined) =>
+      !a || a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env)
+    if (needsLookup(state.assetA) || needsLookup(state.assetB)) {
       const algod = poolSwapAlgod()
       const [a, b] = await Promise.all([
-        resolveAssetDecimals(state.assetA, env, algod),
-        resolveAssetDecimals(state.assetB, env, algod)
+        resolveAssetById(stateGlobal.assetA ?? 0n, env, algod),
+        resolveAssetById(stateGlobal.assetB ?? 0n, env, algod)
       ])
       if (a) state.assetA = a
       if (b) state.assetB = b
@@ -459,10 +463,14 @@ const executeSwapClick = async () => {
     // Never sign with a guessed scale (#108). The decimals are resolved in loadPool, with
     // the pool balances and the quote computed from them; correcting them here would
     // leave that quote stale - so refuse, and reload the pool for the next attempt.
-    const unknownSide = [state.assetA, state.assetB].find((a) => a?.decimalsUnknown === true)
-    if (unknownSide) {
+    // An unresolved side (never registered, algod did not answer) is refused too.
+    const env = store.state.env
+    const unknownSide = [state.assetA, state.assetB].find(
+      (a) => !a || a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env)
+    )
+    if (unknownSide !== undefined || !state.assetA || !state.assetB) {
       void loadPool()
-      throw new Error(t('common.assetDecimalsUnknown', { asset: unknownSide.name }))
+      throw new Error(t('common.assetDecimalsUnknown', { asset: unknownSide?.name ?? '' }))
     }
     // `!state.quoteToReceive` would also be true for a quote that legitimately
     // resolved to 0n (e.g. an amount too small to produce any output at the

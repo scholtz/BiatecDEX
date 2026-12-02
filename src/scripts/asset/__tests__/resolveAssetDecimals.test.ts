@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type algosdk from 'algosdk'
-import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { resolveAssetById, resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
 import { AssetsService } from '@/service/AssetsService'
 import type { IAsset } from '@/interface/IAsset'
 
@@ -45,5 +45,25 @@ describe('resolveAssetDecimals (#108 signing guard)', () => {
     expect(
       await resolveAssetDecimals(undefined as IAsset | undefined, network, algod)
     ).toBeUndefined()
+  })
+})
+
+describe('resolveAssetById (#108 pool swap)', () => {
+  it('registers an asset this device has never seen from algod', async () => {
+    const { algod } = algodWith({ decimals: 6, name: 'Never seen' })
+    const asset = await resolveAssetById(910010, network, algod)
+    expect(asset?.decimals).toBe(6)
+    expect(AssetsService.getAssetById(910010, network)?.name).toBe('Never seen')
+  })
+
+  it('ignores another network entry for the same id', async () => {
+    AssetsService.ensureCustomAssets([{ assetId: 910011, network: 'other-net', decimals: 2 }])
+    const { algod } = algodWith({ decimals: 8 })
+    expect((await resolveAssetById(910011, network, algod))?.decimals).toBe(8)
+  })
+
+  it('returns null when algod cannot tell', async () => {
+    const { algod } = algodWith(new Error('down'))
+    expect(await resolveAssetById(910012, network, algod)).toBeNull()
   })
 })
