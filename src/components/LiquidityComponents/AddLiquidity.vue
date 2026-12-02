@@ -3642,8 +3642,14 @@ const decimalsProblemMessage = (problem: { asset: IAsset; corrected: boolean }) 
 
 // Entry point from the UI button: build the summary and open the review dialog.
 // The actual signing only happens after the user confirms.
+// Busy while the decimals check awaits algod: a second click must not open a second review.
+let addLiquidityChecking = false
 const addLiquidityClick = async () => {
-  const decimalsProblem = await unresolvedDecimalsAsset()
+  if (addLiquidityChecking) return
+  addLiquidityChecking = true
+  const decimalsProblem = await unresolvedDecimalsAsset().finally(() => {
+    addLiquidityChecking = false
+  })
   if (decimalsProblem) {
     toast.add({
       severity: decimalsProblem.corrected ? 'warn' : 'error',

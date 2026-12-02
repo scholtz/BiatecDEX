@@ -13,6 +13,14 @@ import {
  */
 export const TRADE_API_TIMEOUT_MS = 12_000
 
+/**
+ * Endpoints whose answers are legitimately slow on a healthy reporter (big unfiltered
+ * downloads, paged trade history with filters + sort, cross-DEX aggregation): they get
+ * this deadline unless the caller set its own, so a slow answer is not taken for an outage.
+ */
+export const TRADE_API_SLOW_TIMEOUT_MS = 30_000
+const SLOW_PATHS = ['/api/trade', '/api/aggregated-pool', '/api/pool', '/api/asset-stat']
+
 // A shared axios instance used by the generated client and service/tradeApi.ts - i.e. only
 // for the trade reporter (AVMTradeReporter) API.
 const instance: AxiosInstance = axios.create({
@@ -34,9 +42,13 @@ const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.o
 instance.interceptors.request.use(async (cfg) => {
   // A reporter that just failed is skipped for a cooldown, so callers reach their
   // on-chain fallback at once instead of each waiting for its own timeout.
-  const origin = originOf(cfg)
+  const url = urlOf(cfg)
+  const origin = url?.origin ?? null
   if (origin && !tradeApiBreaker.tryAcquire(origin)) {
     throw new TradeApiUnavailableError(origin)
+  }
+  if (cfg.timeout === TRADE_API_TIMEOUT_MS && url && SLOW_PATHS.includes(url.pathname)) {
+    cfg.timeout = TRADE_API_SLOW_TIMEOUT_MS
   }
   // Attach ARC-0014 Authorization automatically, unless the caller set one.
   if (!cfg.headers.has('Authorization')) {

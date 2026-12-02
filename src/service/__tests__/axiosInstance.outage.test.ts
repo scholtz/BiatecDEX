@@ -4,7 +4,11 @@ import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios
 const getAuthToken = vi.fn<() => Promise<string>>()
 vi.mock('@/service/authService', () => ({ getAuthToken: () => getAuthToken() }))
 
-import { axiosInstance, TRADE_API_TIMEOUT_MS } from '@/api/axios-instance'
+import {
+  axiosInstance,
+  TRADE_API_SLOW_TIMEOUT_MS,
+  TRADE_API_TIMEOUT_MS
+} from '@/api/axios-instance'
 import { tradeApiBreaker, TradeApiUnavailableError } from '@/service/tradeApiHealth'
 
 let host = 0
@@ -21,10 +25,16 @@ beforeEach(() => {
 describe('axiosInstance (trade reporter client)', () => {
   it('gives every request a timeout so a hanging reporter cannot block the page', async () => {
     const adapter = vi.fn(ok)
-    await axiosInstance({ url: `${freshBase()}/api/pool`, adapter })
+    await axiosInstance({ url: `${freshBase()}/api/asset`, adapter })
     expect(TRADE_API_TIMEOUT_MS).toBeGreaterThan(0)
     expect(TRADE_API_TIMEOUT_MS).toBeLessThanOrEqual(15_000)
     expect(adapter.mock.calls[0]![0].timeout).toBe(TRADE_API_TIMEOUT_MS)
+  })
+
+  it('gives the known-heavy endpoints a longer deadline', async () => {
+    const adapter = vi.fn(ok)
+    await axiosInstance({ url: `${freshBase()}/api/trade`, adapter })
+    expect(adapter.mock.calls[0]![0].timeout).toBe(TRADE_API_SLOW_TIMEOUT_MS)
   })
 
   it('keeps an explicit per-request timeout', async () => {

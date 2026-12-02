@@ -218,7 +218,12 @@ const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
   calculateSwapAmount()
 }
 
+// Only the latest loadPool() writes: a slower earlier run (e.g. the previous pool, waiting
+// on an algod asset lookup) must not overwrite the current pool's state.
+let poolLoadToken = 0
 const loadPool = async () => {
+  const loadToken = ++poolLoadToken
+  const stale = () => loadToken !== poolLoadToken
   try {
     state.poolLoadFailed = false
     if (!store.state.clientConfig)
@@ -239,6 +244,7 @@ const loadPool = async () => {
       defaultSigner: dummyTransactionSigner
     })
     const stateGlobal = await biatecClammPoolClient.state.global.getAll()
+    if (stale()) return
     state.lpToken = stateGlobal.assetLp ?? 0n
     state.assetA = AssetsService.getAssetById(stateGlobal.assetA ?? 0n, store.state.env)
     state.assetB = AssetsService.getAssetById(stateGlobal.assetB ?? 0n, store.state.env)
@@ -255,6 +261,7 @@ const loadPool = async () => {
         resolveAssetById(stateGlobal.assetA ?? 0n, env, algod),
         resolveAssetById(stateGlobal.assetB ?? 0n, env, algod)
       ])
+      if (stale()) return
       if (a) state.assetA = a
       if (b) state.assetB = b
     }
@@ -266,7 +273,7 @@ const loadPool = async () => {
       state.clientDummy = biatecClammPoolClient
       state.assetAId = stateGlobal.assetA
       state.assetBId = stateGlobal.assetB
-      state.pool = await biatecClammPoolClient.status({
+      const status = await biatecClammPoolClient.status({
         args: {
           appBiatecConfigProvider: store.state.clientConfig.appId,
           assetA: stateGlobal.assetA,
@@ -274,6 +281,8 @@ const loadPool = async () => {
           assetLp: stateGlobal.assetLp
         }
       })
+      if (stale()) return
+      state.pool = status
       state.poolBalanceA =
         (state.pool.assetABalance * 10n ** BigInt(state.assetA?.decimals ?? 0n)) / 10n ** 9n
       state.poolBalanceB =
@@ -470,7 +479,10 @@ const executeSwapClick = async () => {
     )
     if (unknownSide !== undefined || !state.assetA || !state.assetB) {
       void loadPool()
-      throw new Error(t('common.assetDecimalsUnknown', { asset: unknownSide?.name ?? '' }))
+      const unresolvedName =
+        unknownSide?.name ??
+        `#${(!state.assetA ? state.pool?.assetA : state.pool?.assetB)?.toString() ?? ''}`
+      throw new Error(t('common.assetDecimalsUnknown', { asset: unresolvedName }))
     }
     // `!state.quoteToReceive` would also be true for a quote that legitimately
     // resolved to 0n (e.g. an amount too small to produce any output at the

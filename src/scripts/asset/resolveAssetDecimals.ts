@@ -5,7 +5,8 @@ import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 
 /**
  * Signing guard (#108): an asset registered without known decimals (`decimalsUnknown`,
- * stored as 0 while the trade reporter was down) is looked up on algod right before a
+ * stored as 0 while the trade reporter was down) - or another network's entry for the
+ * same id - is looked up on algod right before a
  * transaction is built, and the registry corrected. Resolves to `null` when the decimals
  * stay unknown - the caller must refuse to sign, any amount would be mis-scaled.
  */
@@ -14,8 +15,12 @@ export const resolveAssetDecimals = async (
   network: string,
   algod: algosdk.Algodv2
 ): Promise<IAsset | null | undefined> => {
-  if (!asset || asset.decimalsUnknown !== true) return asset
+  if (!asset) return asset
   const id = Number(asset.assetId)
+  // getAsset/getAssetById may fall back to another network's entry for the same id: its
+  // decimals belong to a different asset. The native asset (id 0) is the same everywhere.
+  const foreign = id !== 0 && asset.network !== network
+  if (asset.decimalsUnknown !== true && !foreign) return asset
   // Uncached on purpose: an explicit action retries algod every time.
   const params = (await fetchAlgodAssetParams(algod, [id])).get(id)
   if (!params) return null

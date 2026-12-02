@@ -34,6 +34,16 @@ describe('resolveAssetDecimals (#108 signing guard)', () => {
     expect(AssetsService.getAssetById(910002, network)?.decimalsUnknown).toBeUndefined()
   })
 
+  it('looks up an entry of another network instead of using its decimals', async () => {
+    const [foreign] = AssetsService.ensureCustomAssets([
+      { assetId: 910004, network: 'some-other-net', decimals: 2 }
+    ])
+    const { algod } = algodWith({ decimals: 6 })
+    const resolved = await resolveAssetDecimals(foreign, network, algod)
+    expect(resolved?.decimals).toBe(6)
+    expect(resolved?.network).toBe(network)
+  })
+
   it('returns null when the decimals stay unknown (the caller refuses to sign)', async () => {
     const [placeholder] = AssetsService.ensureCustomAssets([{ assetId: 910003, network }])
     const { algod } = algodWith(new Error('algod down'))

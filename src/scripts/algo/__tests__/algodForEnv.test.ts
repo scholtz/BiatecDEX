@@ -19,11 +19,17 @@ const store = (env: string) => ({
 describe('algodForEnv', () => {
   // #108 review: the store's algod fields are not set for every network (Localnet), and the
   // wallet network follows a switch asynchronously - the env's own network config decides.
-  it('uses the network config registered for the env, including Localnet', () => {
+  it('uses the network config for networks setChain leaves unconfigured (Localnet)', () => {
     expect(algodForEnv(store('dockernet-v1'))).toEqual({ server: 'http://localhost' })
-    expect(algodForEnv(store('testnet-v1.0'))).toEqual({
-      server: 'https://testnet-api.4160.nodely.dev'
-    })
+  })
+
+  // Review finding: the user's Settings node must be honoured where setChain sets the
+  // store's algod together with the env.
+  it('uses the store algod (Settings override) for networks setChain configures', () => {
+    fromConfig.mockClear()
+    expect(algodForEnv(store('testnet-v1.0'))).toBeInstanceOf(algosdk.Algodv2)
+    expect(algodForEnv(store('mainnet-v1.0'))).toBeInstanceOf(algosdk.Algodv2)
+    expect(fromConfig).not.toHaveBeenCalled()
   })
 
   it('falls back to the store algod for a network without a config', () => {
