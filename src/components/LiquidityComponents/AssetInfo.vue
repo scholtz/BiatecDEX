@@ -128,10 +128,17 @@ const selectedPair = computed<PairOption | null>({
     // those are swapped in place, which this computed never sees (CLAUDE.md rule 8) -
     // while the pair list was still loading (trade reporter hanging, #108) the header
     // kept showing the store's initial EUR/USD pair.
+    // Only on a route that names the pair: elsewhere (plain /trade) the store codes are
+    // setChain defaults that need not match the pair the order form trades.
     void AssetsService.customAssetsVersion.value
     const network = store.state.env
-    const routeAsset = AssetsService.getAsset(store.state.assetCode, network)
-    const routeCurrency = AssetsService.getAsset(store.state.currencyCode, network)
+    const routeNamesPair = !!route.params.assetCode && !!route.params.currencyCode
+    const routeAsset = routeNamesPair
+      ? AssetsService.getAsset(store.state.assetCode, network)
+      : undefined
+    const routeCurrency = routeNamesPair
+      ? AssetsService.getAsset(store.state.currencyCode, network)
+      : undefined
     // Both sides from the route, or both from the store pair - never a mix of the two.
     const [asset, currency] =
       routeAsset && routeCurrency

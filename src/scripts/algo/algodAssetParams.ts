@@ -17,21 +17,30 @@ const ALGO_PARAMS: AlgodAssetParams = { name: 'Algorand', unitName: 'ALGO', deci
 // handed straight to the next waiter, so at most MAX_PARALLEL_LOOKUPS run at once.
 const MAX_PARALLEL_LOOKUPS = 16
 let activeLookups = 0
-const lookupQueue: (() => void)[] = []
-const withLookupSlot = async <T>(fn: () => Promise<T>, priority = false): Promise<T> => {
+const lookupQueue: { key: string; start: () => void }[] = []
+const withLookupSlot = async <T>(
+  key: string,
+  fn: () => Promise<T>,
+  priority = false
+): Promise<T> => {
   if (activeLookups < MAX_PARALLEL_LOOKUPS) activeLookups++
   // A caller blocking a screen goes ahead of a background batch.
   else
-    await new Promise<void>((resolve) =>
-      priority ? lookupQueue.unshift(resolve) : lookupQueue.push(resolve)
+    await new Promise<void>((start) =>
+      priority ? lookupQueue.unshift({ key, start }) : lookupQueue.push({ key, start })
     )
   try {
     return await fn()
   } finally {
     const next = lookupQueue.shift()
-    if (next) next()
+    if (next) next.start()
     else activeLookups--
   }
+}
+/** A blocking caller joined a lookup still waiting in the queue: move it to the front. */
+const promoteQueuedLookup = (key: string) => {
+  const index = lookupQueue.findIndex((entry) => entry.key === key)
+  if (index > 0) lookupQueue.unshift(...lookupQueue.splice(index, 1))
 }
 
 const paramsCache = new Map<string, AlgodAssetParams>()
@@ -60,8 +69,10 @@ export const fetchAlgodAssetParamsCached = async (
     const hit = paramsCache.get(key)
     const pending = inFlight.get(key)
     if (hit) out.set(id, hit)
-    else if (pending) joined.push([id, pending])
-    else if (now() - (failedAt.get(key) ?? -Infinity) >= FAILED_RETRY_MS) missing.push(id)
+    else if (pending) {
+      if (!options.background) promoteQueuedLookup(key)
+      joined.push([id, pending])
+    } else if (now() - (failedAt.get(key) ?? -Infinity) >= FAILED_RETRY_MS) missing.push(id)
   }
   if (missing.length > 0) {
     for (const id of missing) {
@@ -69,6 +80,7 @@ export const fetchAlgodAssetParamsCached = async (
       // One lookup per id under the shared limit: a caller joining this id waits for this
       // id only, never for an unrelated batch of hundreds started by another caller.
       const one = withLookupSlot(
+        key,
         () => fetchAlgodAssetParams(algod, [id]),
         !options.background
       ).then((fetched) => fetched.get(id))
