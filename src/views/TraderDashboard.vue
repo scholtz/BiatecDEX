@@ -14,7 +14,6 @@ import AssetLogo from '@/components/AssetLogo.vue'
 import { useI18n } from 'vue-i18n'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useNetwork } from '@txnlab/use-wallet-vue'
-import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
@@ -301,7 +300,9 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
   loadInFlight = true
 
   try {
-    const algod = getAlgodClient(activeNetworkConfig.value)
+    // Holdings and asset params from one algod - that of store.state.env (setChain sets
+    // both together); the wallet's network follows a switch asynchronously.
+    const algod = storeAlgod(store.state)
     // Captured together (setChain sets both at once): a network switch during this load
     // must not file one chain's asset params (cache, registry) under the other chain.
     const network = store.state.env

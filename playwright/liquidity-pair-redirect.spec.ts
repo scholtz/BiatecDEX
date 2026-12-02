@@ -230,6 +230,7 @@ test.describe('a decimals placeholder is corrected without a navigation loop', (
     await prepare(page, { bypassAuth: true, skipPriceFetch: true })
     await page.addInitScript(() => {
       // AddLiquidity's debug handle (window.__ADD_LIQUIDITY_DEBUG) exposes the store.
+      // `unknown` cast: the test-only window.Cypress flag has no type declaration.
       ;(window as unknown as { Cypress: object }).Cypress = {}
       window.localStorage.setItem('biatec.customAssets.version', '2')
       window.localStorage.setItem(
@@ -270,6 +271,7 @@ test.describe('a decimals placeholder is corrected without a navigation loop', (
       .poll(
         () =>
           page.evaluate(() => {
+            // `unknown` cast: the debug handle is an untyped test-only window global.
             const debug = (
               window as unknown as {
                 __ADD_LIQUIDITY_DEBUG?: {

@@ -166,6 +166,14 @@ const executeClick = async (type: 'buy' | 'sell') => {
     ]).finally(() => {
       state.executing = false
     })
+    // The pair changed during the lookup: the quantity and limit price belong to the old
+    // pair - build nothing (the user clicks again on the new pair).
+    if (
+      Number(store.state.pair.asset.assetId) !== Number(pairAsset.assetId) ||
+      Number(store.state.pair.currency.assetId) !== Number(pairCurrency.assetId)
+    ) {
+      return
+    }
     if (!resolvedAsset || !resolvedCurrency) {
       toast.add({
         severity: 'error',
@@ -206,8 +214,8 @@ const executeClick = async (type: 'buy' | 'sell') => {
         side: type,
         amount,
         sender,
-        assetId: store.state.pair.asset.assetId,
-        currencyId: store.state.pair.currency.assetId,
+        assetId: pairAsset.assetId,
+        currencyId: pairCurrency.assetId,
         assetDecimals: resolvedAsset.decimals,
         currencyDecimals: currency.decimals,
         limitPrice: store.state.price,
