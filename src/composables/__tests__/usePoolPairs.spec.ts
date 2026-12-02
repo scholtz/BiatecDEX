@@ -18,6 +18,7 @@ vi.mock('@/scripts/algo/getAlgodClient', () => ({
 }))
 vi.mock('@/service/tradeApi')
 vi.mock('@/scripts/algo/algodAssetParams', () => ({ fetchAlgodAssetParamsCached: vi.fn() }))
+vi.mock('@/scripts/algo/algodForEnv', () => ({ algodForEnv: () => ({ mockAlgod: true }) }))
 vi.mock('biatec-concentrated-liquidity-amm', () => ({
   getPools: vi.fn()
 }))

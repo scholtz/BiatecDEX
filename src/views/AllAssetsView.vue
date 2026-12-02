@@ -34,7 +34,7 @@ import {
   type AppPoolInfo
 } from 'biatec-concentrated-liquidity-amm'
 import { getDummySigner } from '@/scripts/algo/getDummySigner'
-import { storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { fetchAlgodAssetParamsCached, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { mapWithConcurrency } from '@/scripts/common/mapWithConcurrency'
 import { isExploreAssetVisible } from '@/scripts/asset/minTvl'
@@ -692,7 +692,7 @@ const loadAllAssets = async (showLoading = true) => {
     // Captured together (setChain sets both at once): a network switch during this load
     // must not file one chain's asset params (cache, registry) under the other chain.
     const network = store.state.env
-    const metaAlgod = storeAlgod(store.state)
+    const metaAlgod = algodForEnv(store.state)
 
     // Get all pools with empty assetId (0) to get all pools
     const allPools = await getPools({

@@ -5,7 +5,7 @@ import { fetchBiatecPools, isTradeApiConfigured } from '@/service/tradeApi'
 import { getPools } from 'biatec-concentrated-liquidity-amm'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
-import { storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import {
   buildPairGraph,
   getAllPairs,
@@ -274,15 +274,18 @@ export function usePoolPairs(): UsePoolPairsResult {
     // points at the previous chain, whose pools and asset params must not be filed here.
     const algodForNetwork = (() => {
       try {
-        return storeAlgod(store.state)
+        return algodForEnv(store.state)
       } catch {
         return null
       }
     })()
+    // Captured with the algod: read after a slow reporter failure it could already be
+    // the next network's pool provider.
+    const poolProviderAppIdForNetwork = store.state.clientPP?.appId ?? null
     void loadNetwork(
       network,
       () => algodForNetwork,
-      () => store.state.clientPP?.appId ?? null,
+      () => poolProviderAppIdForNetwork,
       force
     )
   }

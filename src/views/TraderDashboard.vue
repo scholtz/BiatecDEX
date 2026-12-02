@@ -16,7 +16,7 @@ import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useNetwork } from '@txnlab/use-wallet-vue'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
-import { storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
 import { withTimeout } from '@/scripts/common/withTimeout'
 import { isTradeApiOutage, TradeApiUnavailableError } from '@/service/tradeApiHealth'
@@ -302,11 +302,11 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
   try {
     // Holdings and asset params from one algod - that of store.state.env (setChain sets
     // both together); the wallet's network follows a switch asynchronously.
-    const algod = storeAlgod(store.state)
+    const algod = algodForEnv(store.state)
     // Captured together (setChain sets both at once): a network switch during this load
     // must not file one chain's asset params (cache, registry) under the other chain.
     const network = store.state.env
-    const metaAlgod = storeAlgod(store.state)
+    const metaAlgod = algodForEnv(store.state)
     // Bounded: a load that never finishes would block every later poll and refresh.
     const account = await withTimeout(
       algod.accountInformation(authStore.account).do(),

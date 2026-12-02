@@ -1369,7 +1369,9 @@ connections, answers 5xx, or answers empty (#108). The reporter only accelerates
   on-chain aggregation and `TraderDashboard` (`fetchAlgodAssetParamsCached`: once per network and session, failed ids retried after 30 s,
   8 s deadline per lookup; the dashboard's 10 s poll never starts while a load runs, an explicit refresh / sign-out /
   account change supersedes it; a failed background load keeps its rows; a balance whose decimals stay unknown shows
-  `—`). Loaders capture the network with their algod client and register nothing after a network switch. `useRouteParams` resolves a placeholder through
+  `—`). Asset params are read with `scripts/algo/algodForEnv.ts` (the network config of `store.state.env`, never the wallet's
+  active network, which follows a switch asynchronously); loaders capture network + algod + pool-provider id together
+  and register nothing after a network switch. `useRouteParams` resolves a placeholder through
   algod before it becomes the trading pair. `AssetsService.ensureCustomAssets` marks an entry created without
   decimals `decimalsUnknown` (`hasKnownDecimals()` is false for it) and replaces it once a source knows them; entries
   persisted by older builds with 0 decimals are flagged once (`biatec.customAssets.version` = 2). Custom assets are

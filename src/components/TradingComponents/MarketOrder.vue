@@ -18,7 +18,8 @@ import errorMessage from '@/scripts/common/errorMessage'
 import prepareSwapTransactions from '@/scripts/folks/prepareSwapTransactions'
 import fetchFolksSwapQuote from '@/scripts/folks/fetchFolksSwapQuote'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
-import { resolveAssetDecimals, storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { useToast } from 'primevue/usetoast'
 import initPriceDecimals from '@/scripts/asset/initPriceDecimals'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
@@ -161,8 +162,8 @@ const executeClick = async (type: 'buy' | 'sell') => {
     // Busy from the first await on, or a second click during the lookup sends twice.
     state.executing = true
     const [resolvedAsset, resolvedCurrency] = await Promise.all([
-      resolveAssetDecimals(pairAsset, store.state.env, storeAlgod(store.state)),
-      resolveAssetDecimals(pairCurrency, store.state.env, storeAlgod(store.state))
+      resolveAssetDecimals(pairAsset, store.state.env, algodForEnv(store.state)),
+      resolveAssetDecimals(pairCurrency, store.state.env, algodForEnv(store.state))
     ]).finally(() => {
       state.executing = false
     })

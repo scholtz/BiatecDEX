@@ -1,18 +1,7 @@
-import algosdk from 'algosdk'
+import type algosdk from 'algosdk'
 import type { IAsset } from '@/interface/IAsset'
 import { AssetsService } from '@/service/AssetsService'
 import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
-
-/**
- * algod of `store.state.env`: setChain sets the env and these together, whereas the
- * wallet's active network follows asynchronously - asset params looked up for (and
- * filed under) `store.state.env` must come from this client.
- */
-export const storeAlgod = (state: {
-  algodToken: string
-  algodHost: string
-  algodPort: number | string
-}): algosdk.Algodv2 => new algosdk.Algodv2(state.algodToken ?? '', state.algodHost, state.algodPort)
 
 /**
  * Signing guard (#108): an asset registered without known decimals (`decimalsUnknown`,

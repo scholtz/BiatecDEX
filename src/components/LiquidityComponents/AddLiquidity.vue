@@ -56,7 +56,8 @@ import {
   type FullConfig
 } from 'biatec-concentrated-liquidity-amm'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
-import { resolveAssetDecimals, storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import algosdk from 'algosdk'
 import { AssetsService } from '@/service/AssetsService'
 import { useAnimationFrameCoalescedRef } from '@/composables/useAnimationFrameCoalescedRef'
@@ -3618,7 +3619,7 @@ const buildReviewSummary = async (): Promise<AddLiquidityReviewModel | null> => 
 // refuses. Runs before the review and again before signing.
 const unresolvedDecimalsAsset = async (): Promise<IAsset | undefined> => {
   const env = store.state.env
-  const algod = storeAlgod(store.state)
+  const algod = algodForEnv(store.state)
   for (const code of [store.state.assetCode, store.state.currencyCode]) {
     const asset = AssetsService.getAsset(code, env)
     if ((await resolveAssetDecimals(asset, env, algod)) === null) return asset

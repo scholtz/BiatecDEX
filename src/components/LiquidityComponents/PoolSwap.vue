@@ -17,7 +17,8 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import algosdk from 'algosdk'
 import { AssetsService } from '../../service/AssetsService'
-import { resolveAssetDecimals, storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useTransactionSigner } from '@/composables/useTransactionSigner'
 import type { TransactionSignerAccount } from '@algorandfoundation/algokit-utils/types/account'
@@ -32,7 +33,7 @@ const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
 // Declared before any (async) loader uses it - see CLAUDE.md anti-freeze rule 7.
-const poolSwapAlgod = () => storeAlgod(store.state)
+const poolSwapAlgod = () => algodForEnv(store.state)
 const props = defineProps<{
   class?: string
 }>()
