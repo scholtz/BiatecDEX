@@ -444,15 +444,18 @@ const mapAssetStatToRow = (stat: AssetStat): AssetRow | null => {
   // pools here, not just the hand-curated catalog. A no-op when already known.
   // A decimals placeholder is corrected with the reporter's decimals here.
   const catalogAsset = assetCatalogById.value.get(assetId)
-  const asset = hasKnownDecimals(catalogAsset)
-    ? catalogAsset
-    : AssetsService.ensureCustomAsset({
-        assetId,
-        network: store.state.env,
-        name: stat.assetName ?? undefined,
-        unitName: stat.unitName ?? undefined,
-        decimals: stat.decimals ?? undefined
-      })
+  // No call when nothing could change (known decimals, or a placeholder this stat cannot
+  // correct either): ensureCustomAsset is O(catalog) per call.
+  const asset =
+    hasKnownDecimals(catalogAsset) || (catalogAsset && stat.decimals === undefined)
+      ? catalogAsset
+      : AssetsService.ensureCustomAsset({
+          assetId,
+          network: store.state.env,
+          name: stat.assetName ?? undefined,
+          unitName: stat.unitName ?? undefined,
+          decimals: stat.decimals ?? undefined
+        })
   const decimals = stat.decimals ?? asset?.decimals ?? 0
   // Prefer the curated catalog name over the server-reported one: the native
   // asset (id 0) has no real on-chain params, so the backend reports the same

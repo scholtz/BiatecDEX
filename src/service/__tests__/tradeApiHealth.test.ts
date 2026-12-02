@@ -30,6 +30,7 @@ describe('isTradeApiOutage', () => {
     expect(isTradeApiOutage(httpError(429))).toBe(false)
     expect(isTradeApiOutage(httpError(500))).toBe(false)
     expect(isTradeApiOutage(httpError(404))).toBe(false)
+    expect(isTradeApiOutage(new AxiosError('canceled', 'ERR_CANCELED'))).toBe(false)
     expect(isTradeApiOutage(httpError(400))).toBe(false)
     expect(isTradeApiOutage(new Error('boom'))).toBe(false)
     expect(isTradeApiOutage(undefined)).toBe(false)

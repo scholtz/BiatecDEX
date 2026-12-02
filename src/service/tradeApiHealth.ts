@@ -31,6 +31,8 @@ export class TradeApiUnavailableError extends Error {
 export const isTradeApiOutage = (error: unknown): boolean => {
   if (error instanceof TradeApiUnavailableError) return false
   if (!isAxiosError(error)) return false
+  // The caller's own cancellation is not the reporter failing.
+  if (error.code === 'ERR_CANCELED') return false
   const status = error.response?.status
   if (status === undefined) return true
   return status === 502 || status === 503 || status === 504

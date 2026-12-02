@@ -237,7 +237,10 @@ const extractUnitName = (raw: RawAssetLike): string | undefined => {
   return undefined
 }
 
+// Set by fetchValuations when some (not all) chunks failed; read right after the call.
+let valuationsPartial = false
 const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
+  valuationsPartial = false
   // Only the trade API has USD valuations; skip entirely when it is not
   // configured for the active network (avoids mainnet metadata leaking in).
   if (!isTradeApiConfigured(store.state.env)) return []
@@ -257,6 +260,8 @@ const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
     }
   }
   if (lastError && aggregated.length === 0) throw lastError
+  // Some chunks missing: the caller still shows the "USD prices unavailable" notice.
+  if (lastError) valuationsPartial = true
   return aggregated
 }
 
@@ -352,6 +357,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     if (idsForValuation.length > 0) {
       try {
         const valuations = await fetchValuations(idsForValuation)
+        valuationsFailed = valuationsPartial
         if (requestId !== loadToken.value) return
         const valuationMap = new Map<number, BiatecAsset>()
         valuations.forEach((asset) => {

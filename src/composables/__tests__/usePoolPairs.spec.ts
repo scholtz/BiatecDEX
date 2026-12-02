@@ -31,6 +31,9 @@ const mockStoreFor = (network: string, poolProviderAppId: bigint | null = 123n) 
   const store = {
     state: {
       env: network,
+      algodHost: 'https://algod.example',
+      algodPort: 443,
+      algodToken: '',
       clientPP: poolProviderAppId !== null ? { appId: poolProviderAppId } : undefined
     }
   }

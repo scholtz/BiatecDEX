@@ -1,11 +1,11 @@
 import { computed, reactive, watch, type ComputedRef } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchBiatecPools, isTradeApiConfigured } from '@/service/tradeApi'
 import { getPools } from 'biatec-concentrated-liquidity-amm'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
+import { storeAlgod } from '@/scripts/asset/resolveAssetDecimals'
 import {
   buildPairGraph,
   getAllPairs,
@@ -264,15 +264,24 @@ export interface UsePoolPairsResult {
 
 export function usePoolPairs(): UsePoolPairsResult {
   const store = useAppStore()
-  const { activeNetworkConfig } = useNetwork()
 
   const currentState = computed<NetworkPoolPairsState>(() => cache[store.state.env] ?? emptyState())
 
   const load = (force = false) => {
     const network = store.state.env
+    // algod of store.state.env (setChain sets both together), not the wallet's active
+    // network, which follows asynchronously: right after a network switch that one still
+    // points at the previous chain, whose pools and asset params must not be filed here.
+    const algodForNetwork = (() => {
+      try {
+        return storeAlgod(store.state)
+      } catch {
+        return null
+      }
+    })()
     void loadNetwork(
       network,
-      () => (activeNetworkConfig.value ? getAlgodClient(activeNetworkConfig.value) : null),
+      () => algodForNetwork,
       () => store.state.clientPP?.appId ?? null,
       force
     )
