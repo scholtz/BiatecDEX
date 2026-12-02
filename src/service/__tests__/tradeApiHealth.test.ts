@@ -16,16 +16,19 @@ const httpError = (status: number) =>
   })
 
 describe('isTradeApiOutage', () => {
-  it('treats network errors, timeouts, 5xx and 429 as an outage', () => {
+  it('treats network errors, timeouts and gateway errors as an outage', () => {
     expect(isTradeApiOutage(new AxiosError('Network Error', 'ERR_NETWORK'))).toBe(true)
     expect(isTradeApiOutage(new AxiosError('timeout', 'ECONNABORTED'))).toBe(true)
     expect(isTradeApiOutage(new AxiosError('timeout', 'ETIMEDOUT'))).toBe(true)
     expect(isTradeApiOutage(httpError(502))).toBe(true)
     expect(isTradeApiOutage(httpError(503))).toBe(true)
-    expect(isTradeApiOutage(httpError(429))).toBe(true)
+    expect(isTradeApiOutage(httpError(504))).toBe(true)
   })
 
-  it('does not treat a normal client error as an outage', () => {
+  it('does not treat an answer of a running reporter as an outage', () => {
+    // a rate limit or one failing endpoint must not push every page onto the chain
+    expect(isTradeApiOutage(httpError(429))).toBe(false)
+    expect(isTradeApiOutage(httpError(500))).toBe(false)
     expect(isTradeApiOutage(httpError(404))).toBe(false)
     expect(isTradeApiOutage(httpError(400))).toBe(false)
     expect(isTradeApiOutage(new Error('boom'))).toBe(false)
@@ -40,9 +43,22 @@ describe('isTradeApiOutage', () => {
 describe('createTradeApiBreaker', () => {
   const setup = (cooldownMs = 30_000) => {
     let now = 1_000_000
-    const breaker = createTradeApiBreaker({ cooldownMs, now: () => now })
+    const breaker = createTradeApiBreaker({ cooldownMs, failureThreshold: 1, now: () => now })
     return { breaker, advance: (ms: number) => (now += ms) }
   }
+
+  it('opens only after consecutive failures, and a success resets the count', () => {
+    const breaker = createTradeApiBreaker({ failureThreshold: 2, now: () => 0 })
+    breaker.recordFailure('a')
+    expect(breaker.isOpen('a')).toBe(false)
+    expect(breaker.tryAcquire('a')).toBe(true)
+    breaker.recordSuccess('a')
+    breaker.recordFailure('a')
+    expect(breaker.isOpen('a')).toBe(false)
+    breaker.recordFailure('a')
+    expect(breaker.isOpen('a')).toBe(true)
+    expect(breaker.tryAcquire('a')).toBe(false)
+  })
 
   it('lets requests through while the reporter is healthy', () => {
     const { breaker } = setup()
@@ -109,6 +125,7 @@ describe('createTradeApiBreaker', () => {
     const breaker = createTradeApiBreaker({
       cooldownMs: 30_000,
       probeTimeoutMs: 40_000,
+      failureThreshold: 1,
       now: () => now
     })
     breaker.recordFailure('a')

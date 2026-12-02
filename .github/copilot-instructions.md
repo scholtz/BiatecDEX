@@ -1354,17 +1354,20 @@ Trading must keep working when AVMTradeReporter (`api.<network>.scan.biatec.io`,
 connections, answers 5xx, or answers empty (#108). The reporter only accelerates; every view needs an on-chain path.
 
 - `src/api/axios-instance.ts` (the only client of the reporter REST API) gives every request a deadline
-  (`TRADE_API_TIMEOUT_MS` = 12 s; `fetchAssetStats` passes 30 s for its ~2 MB payload) and puts the ARC-14 token's
+  (`TRADE_API_TIMEOUT_MS` = 12 s; the unfiltered pool list and asset-stat pass 30 s) and puts the ARC-14 token's
   algod round trip under a 5 s deadline. A hanging reporter used to keep every page empty because no fallback ever ran.
-- `src/service/tradeApiHealth.ts`: per-origin (= per-network) circuit breaker. An outage (`isTradeApiOutage`: no
-  answer, timeout, 5xx, 429 - not a 404) opens it for 30 s; meanwhile requests fail at once with
-  `TradeApiUnavailableError` (never counted as a new failure); afterwards one probe request decides. Callers must
-  treat any throw as "fall back", not only `isTradeApiConfigured() === false`.
+- `src/service/tradeApiHealth.ts`: per-origin (= per-network) circuit breaker. Two consecutive outages
+  (`isTradeApiOutage`: no answer, timeout, 502/503/504 - not 404/429/500, which a running reporter answers) open it
+  for 30 s; meanwhile requests fail at once with `TradeApiUnavailableError` (never counted as a failure); then one
+  probe (slot held 40 s) decides, and any HTTP answer closes it. Callers must treat any throw as "fall back", not
+  only `isTradeApiConfigured() === false`.
 - Fallbacks never register an asset with guessed decimals: `scripts/algo/algodAssetParams.ts`
   (`fetchAlgodAssetParams`, bounded concurrency, unknown params left out) supplies name/unit/decimals in
   `usePoolPairs` (on-chain path registers unknown pooled assets so the pair dropdown is complete), `AllAssetsView`'s
-  on-chain aggregation and `TraderDashboard`. `AssetsService.ensureCustomAssets` marks an entry created without
-  decimals `decimalsUnknown` and replaces it once a source knows them.
+  on-chain aggregation and `TraderDashboard` (`fetchAlgodAssetParamsCached`: once per network and session, its
+  10 s poll never replaces a running load). `AssetsService.ensureCustomAssets` marks an entry created without
+  decimals `decimalsUnknown` (`hasKnownDecimals()` is false for it) and replaces it once a source knows them; entries
+  persisted by older builds with a guessed 0 are flagged once (`biatec.customAssets.version` = 2).
 - `AllAssetsView` on-chain fallback runs pool `status()` calls 8 at a time (`scripts/common/mapWithConcurrency.ts`)
   and lists rows whose USD TVL is unknown when their pools hold liquidity (`isExploreAssetVisible`; TVL shows `—`).
 - `AssetInfo.vue`'s pair header resolves the current pair from the top-level route codes (rule 8), not from

@@ -32,6 +32,9 @@ const TRADE_API_BY_NETWORK: Record<string, string | undefined> = {
     undefined
 }
 
+/** Deadline for the big unfiltered downloads (pool list, asset-stat ~2 MB). */
+const LARGE_PAYLOAD_TIMEOUT_MS = 30_000
+
 export const getTradeApiBaseUrl = (env: string): string | undefined => TRADE_API_BY_NETWORK[env]
 
 export const isTradeApiConfigured = (env: string): boolean => !!getTradeApiBaseUrl(env)
@@ -130,7 +133,9 @@ export const fetchBiatecPools = async (
   const res = await axiosInstance<Pool[]>({
     url: `${base}/api/pool`,
     method: 'GET',
-    params: { protocol: 'Biatec', size: 10000, ...params }
+    params: { protocol: 'Biatec', size: 10000, ...params },
+    // The full pool list is large: a slow connection must not be mistaken for an outage.
+    timeout: LARGE_PAYLOAD_TIMEOUT_MS
   })
   return res?.data ?? []
 }
@@ -162,8 +167,6 @@ export const mapBiatecPoolToFullConfig = (p: Pool): FullConfig | null => {
 // without this they fire two near-identical GETs back to back for the same data.
 const assetStatsInFlight = new Map<string, Promise<AssetStat[]>>()
 
-const ASSET_STAT_TIMEOUT_MS = 30_000
-
 export const fetchAssetStats = async (
   env: string,
   params: AssetStatQuery = {}
@@ -181,7 +184,7 @@ export const fetchAssetStats = async (
       method: 'GET',
       params,
       // ~2 MB unfiltered: a slow connection must not be mistaken for an outage.
-      timeout: ASSET_STAT_TIMEOUT_MS
+      timeout: LARGE_PAYLOAD_TIMEOUT_MS
     })
     return res?.data ?? []
   })()

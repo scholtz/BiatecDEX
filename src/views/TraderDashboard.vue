@@ -17,7 +17,7 @@ import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
-import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
 import { useLiveAssetCatalog } from '@/composables/useLiveAssetCatalog'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { mergeHeldAndPooledOptions } from '@/scripts/asset/mergeHeldAndPooledOptions'
@@ -71,6 +71,7 @@ const formatUsd = (value?: number) => {
 // Use toRef so mutations to state.assets propagate into composable
 const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
+let loadInFlight = false
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -270,11 +271,16 @@ const loadAccountAssets = async (showLoading = true) => {
     return
   }
 
+  // A background poll never cancels a load still running: with a slow (or hanging) trade
+  // reporter a load can outlast the 10 s poll, and replacing it each time meant it never
+  // finished (and the first load's skeleton never cleared).
+  if (!showLoading && loadInFlight) return
   const requestId = ++loadToken.value
   if (showLoading) {
     state.isLoading = true
   }
   state.error = ''
+  loadInFlight = true
 
   try {
     const algod = getAlgodClient(activeNetworkConfig.value)
@@ -367,10 +373,11 @@ const loadAccountAssets = async (showLoading = true) => {
     )
     if (needParams.length > 0) {
       // Blocking on purpose: rendering first would show 0-decimal balances for a moment.
-      const params = await fetchAlgodAssetParams(
+      // Cached per network for the session, so the 10 s poll does not re-query algod.
+      const params = await fetchAlgodAssetParamsCached(
+        store.state.env,
         algod,
-        needParams.map((row) => row.assetId),
-        { concurrency: 16 }
+        needParams.map((row) => row.assetId)
       )
       if (requestId !== loadToken.value) return
       for (const row of needParams) {
@@ -426,8 +433,10 @@ const loadAccountAssets = async (showLoading = true) => {
     state.error = error instanceof Error ? error.message : String(error)
     state.assets = []
   } finally {
-    if (requestId === loadToken.value && showLoading) {
+    if (requestId === loadToken.value) {
+      // The latest load clears the skeleton, whichever load showed it.
       state.isLoading = false
+      loadInFlight = false
     }
   }
 }

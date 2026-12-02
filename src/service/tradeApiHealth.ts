@@ -21,16 +21,17 @@ export class TradeApiUnavailableError extends Error {
 }
 
 /**
- * True when an error means the reporter is unreachable or unhealthy (no answer,
- * timeout, 5xx, 429) - not for a normal client error such as a 404, and never for
- * the breaker's own fast-fail (counting that would extend the cooldown forever).
+ * True when an error means the reporter itself is unreachable (no answer, timeout, or
+ * the gateway reporting the service down: 502/503/504). Not for an answer from a
+ * running reporter (404, 429 rate limit, a 500 of one endpoint), and never for the
+ * breaker's own fast-fail (counting that would extend the cooldown forever).
  */
 export const isTradeApiOutage = (error: unknown): boolean => {
   if (error instanceof TradeApiUnavailableError) return false
   if (!isAxiosError(error)) return false
   const status = error.response?.status
   if (status === undefined) return true
-  return status >= 500 || status === 429
+  return status === 502 || status === 503 || status === 504
 }
 
 export interface TradeApiBreaker {
@@ -43,14 +44,24 @@ export interface TradeApiBreaker {
 }
 
 interface BreakerEntry {
+  /** consecutive outage failures; the breaker opens at `failureThreshold` */
+  failures: number
   openUntil: number
   probeStartedAt: number | null
 }
 
 export const createTradeApiBreaker = (
-  options: { cooldownMs?: number; probeTimeoutMs?: number; now?: () => number } = {}
+  options: {
+    cooldownMs?: number
+    probeTimeoutMs?: number
+    failureThreshold?: number
+    now?: () => number
+  } = {}
 ): TradeApiBreaker => {
   const cooldownMs = options.cooldownMs ?? 30_000
+  // One lost request is not an outage; a hanging reporter fails every parallel request
+  // of a page load at once, so the second consecutive failure opens the breaker.
+  const failureThreshold = Math.max(1, options.failureThreshold ?? 2)
   // Longest a probe may legitimately run (asset-stat's 30 s deadline + the 5 s ARC-14
   // token deadline) before its slot is handed to another request.
   const probeTimeoutMs = options.probeTimeoutMs ?? 40_000
@@ -60,7 +71,7 @@ export const createTradeApiBreaker = (
   return {
     tryAcquire(key) {
       const entry = entries.get(key)
-      if (!entry) return true
+      if (!entry || entry.failures < failureThreshold) return true
       const t = now()
       if (t < entry.openUntil) return false
       // Half-open: one probe at a time. A probe that never reported back (should not
@@ -73,10 +84,11 @@ export const createTradeApiBreaker = (
       entries.delete(key)
     },
     recordFailure(key) {
-      entries.set(key, { openUntil: now() + cooldownMs, probeStartedAt: null })
+      const failures = (entries.get(key)?.failures ?? 0) + 1
+      entries.set(key, { failures, openUntil: now() + cooldownMs, probeStartedAt: null })
     },
     isOpen(key) {
-      return entries.has(key)
+      return (entries.get(key)?.failures ?? 0) >= failureThreshold
     }
   }
 }

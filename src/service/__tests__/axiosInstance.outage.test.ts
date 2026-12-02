@@ -40,6 +40,7 @@ describe('axiosInstance (trade reporter client)', () => {
       Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
     )
     await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
+    await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
     const second = vi.fn(ok)
     await expect(
       axiosInstance({ url: `${base}/api/asset`, adapter: second })
@@ -62,6 +63,7 @@ describe('axiosInstance (trade reporter client)', () => {
         })
       )
     )
+    await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
     await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
     expect(tradeApiBreaker.isOpen(new URL(base).origin)).toBe(true)
   })
@@ -93,6 +95,7 @@ describe('axiosInstance (trade reporter client)', () => {
       const down = vi.fn((config: InternalAxiosRequestConfig) =>
         Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
       )
+      await expect(axiosInstance({ url: `${base}/api/pool`, adapter: down })).rejects.toThrow()
       await expect(axiosInstance({ url: `${base}/api/pool`, adapter: down })).rejects.toThrow()
       expect(tradeApiBreaker.isOpen(origin)).toBe(true)
       await vi.advanceTimersByTimeAsync(31_000)

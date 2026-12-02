@@ -275,7 +275,28 @@ export const markLegacyGuessedDecimals = (entries: {
 export const hasKnownDecimals = (asset: IAsset | undefined | null): asset is IAsset =>
   !!asset && asset.decimalsUnknown !== true
 
-let customAssets: { [key: string]: IAsset } = markLegacyGuessedDecimals(loadCustomAssets())
+// Bumped when persisted entries need a one-time migration (2: legacy guessed decimals).
+const CUSTOM_ASSETS_VERSION_KEY = 'biatec.customAssets.version'
+const CUSTOM_ASSETS_VERSION = '2'
+
+const migrateCustomAssets = (entries: { [key: string]: IAsset }): { [key: string]: IAsset } => {
+  if (typeof window === 'undefined') return entries
+  try {
+    if (window.localStorage.getItem(CUSTOM_ASSETS_VERSION_KEY) === CUSTOM_ASSETS_VERSION) {
+      return entries
+    }
+    // Runs once: entries written later with real decimals 0 and no name must not be
+    // re-flagged on every load.
+    const migrated = markLegacyGuessedDecimals(entries)
+    window.localStorage.setItem(CUSTOM_ASSETS_KEY, JSON.stringify(migrated))
+    window.localStorage.setItem(CUSTOM_ASSETS_VERSION_KEY, CUSTOM_ASSETS_VERSION)
+    return migrated
+  } catch {
+    return entries
+  }
+}
+
+let customAssets: { [key: string]: IAsset } = migrateCustomAssets(loadCustomAssets())
 
 const persistCustomAssets = () => {
   if (typeof window === 'undefined') return

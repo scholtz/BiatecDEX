@@ -439,8 +439,9 @@ production, otherwise the Biatec chart shows the asset's USD price. A USD-stable
 ## Trade reporter outage (#108)
 
 Trading must work while AVMTradeReporter hangs / refuses / 5xx / answers empty. `api/axios-instance.ts` puts a
-deadline on every reporter request (12 s, asset-stat 30 s, ARC-14 token 5 s) and a per-network circuit breaker
-(`service/tradeApiHealth.ts`: 30 s fast-fail with `TradeApiUnavailableError`, then one probe). Fall back on ANY
+deadline on every reporter request (12 s, pool list / asset-stat 30 s, ARC-14 token 5 s) and a per-network circuit
+breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 failures -> 30 s fast-fail with
+`TradeApiUnavailableError`, then one probe; any HTTP answer closes it). Fall back on ANY
 throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset params from algod
 (`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).
 Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.

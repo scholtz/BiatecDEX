@@ -897,8 +897,8 @@ const loadAllAssets = async (showLoading = true) => {
     for (const assetId of assetDataMap.keys()) {
       if (hasKnownDecimals(assetCatalogById.value.get(assetId))) continue
       const meta = metaOf(assetId)
-      // Unknown decimals: shown below without registering, never stored as a guess.
-      if (meta.decimals === undefined) continue
+      // Unknown decimals are registered as a flagged placeholder (decimalsUnknown), so the
+      // row's code resolves for its actions and the next source that knows them corrects it.
       missingAssetInputs.push({
         assetId,
         network: store.state.env,
@@ -928,15 +928,13 @@ const loadAllAssets = async (showLoading = true) => {
       // A placeholder registered without decimals is corrected by ensureCustomAsset below.
       const asset = hasKnownDecimals(catalogAsset)
         ? catalogAsset
-        : meta.decimals !== undefined
-          ? AssetsService.ensureCustomAsset({
-              assetId,
-              network: store.state.env,
-              name: meta.name ?? undefined,
-              unitName: meta.unitName ?? undefined,
-              decimals: meta.decimals
-            })
-          : catalogAsset
+        : AssetsService.ensureCustomAsset({
+            assetId,
+            network: store.state.env,
+            name: meta.name ?? undefined,
+            unitName: meta.unitName ?? undefined,
+            decimals: meta.decimals
+          })
 
       // Get asset information from catalog or valuation/algod or fallback
       const decimals = asset?.decimals ?? meta.decimals ?? 0

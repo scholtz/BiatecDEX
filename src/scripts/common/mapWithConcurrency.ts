@@ -18,8 +18,8 @@ export const mapWithConcurrency = async <T, R>(
   )
   let next = 0
   const worker = async () => {
-    // Each iteration claims a distinct index, so the loop ends after items.length claims.
-    while (next < items.length) {
+    // Each iteration claims a distinct index; the guard caps a worker at items.length rounds.
+    for (let guard = 0; guard < items.length && next < items.length; guard++) {
       const index = next++
       try {
         results[index] = { ok: true, value: await fn(items[index]!, index) }

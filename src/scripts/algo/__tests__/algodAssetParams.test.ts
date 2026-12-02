@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import type algosdk from 'algosdk'
-import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { fetchAlgodAssetParams, fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
 
 const algodWith = (
   byId: Record<number, { name?: string; unitName?: string; decimals?: number | bigint } | Error>
@@ -63,5 +63,29 @@ describe('fetchAlgodAssetParams', () => {
     expect(out.size).toBe(30)
     expect(getAssetByID).toHaveBeenCalledTimes(30)
     expect(peak).toBeLessThanOrEqual(5)
+  })
+})
+
+describe('fetchAlgodAssetParamsCached', () => {
+  it('asks algod once per asset and network, and waits before retrying a failed id', async () => {
+    let now = 0
+    const { algod, getAssetByID } = algodWith({ 11: { decimals: 6 }, 12: new Error('down') })
+    const network = 'cache-test-net'
+    const first = await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
+    expect(first.get(11)?.decimals).toBe(6)
+    expect(first.has(12)).toBe(false)
+    expect(getAssetByID).toHaveBeenCalledTimes(2)
+
+    await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
+    expect(getAssetByID).toHaveBeenCalledTimes(2)
+
+    now += 5 * 60_000
+    await fetchAlgodAssetParamsCached(network, algod, [11, 12], () => now)
+    expect(getAssetByID).toHaveBeenCalledTimes(3)
+    expect(getAssetByID.mock.calls[2]![0]).toBe(12)
+
+    // another network is a different asset
+    await fetchAlgodAssetParamsCached('other-net', algod, [11], () => now)
+    expect(getAssetByID).toHaveBeenCalledTimes(4)
   })
 })

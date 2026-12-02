@@ -9,6 +9,44 @@ export interface AlgodAssetParams {
 
 const ALGO_PARAMS: AlgodAssetParams = { name: 'Algorand', unitName: 'ALGO', decimals: 6 }
 
+const paramsCache = new Map<string, AlgodAssetParams>()
+const failedAt = new Map<string, number>()
+const FAILED_RETRY_MS = 5 * 60_000
+
+/**
+ * `fetchAlgodAssetParams` for pollers: answers are cached for the session per network
+ * (asset params never change), and an id whose lookup failed is not retried for 5 minutes.
+ */
+export const fetchAlgodAssetParamsCached = async (
+  network: string,
+  algod: algosdk.Algodv2,
+  ids: readonly number[],
+  now: () => number = () => Date.now()
+): Promise<Map<number, AlgodAssetParams>> => {
+  const out = new Map<number, AlgodAssetParams>()
+  const missing: number[] = []
+  for (const id of new Set(ids)) {
+    const key = `${network}:${id}`
+    const hit = paramsCache.get(key)
+    if (hit) out.set(id, hit)
+    else if (now() - (failedAt.get(key) ?? -Infinity) >= FAILED_RETRY_MS) missing.push(id)
+  }
+  if (missing.length === 0) return out
+  const fetched = await fetchAlgodAssetParams(algod, missing, { concurrency: 16 })
+  for (const id of missing) {
+    const key = `${network}:${id}`
+    const params = fetched.get(id)
+    if (params) {
+      paramsCache.set(key, params)
+      failedAt.delete(key)
+      out.set(id, params)
+    } else {
+      failedAt.set(key, now())
+    }
+  }
+  return out
+}
+
 /**
  * Asset metadata straight from algod, for when the trade reporter cannot provide it
  * (#108). Ids whose params cannot be read - lookup failed, or no decimals in the

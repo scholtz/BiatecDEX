@@ -100,9 +100,13 @@ const registerUnknownPoolAssets = async (
   algod: NonNullable<ReturnType<typeof getAlgodClient>>,
   pools: PairPool[]
 ): Promise<void> => {
-  const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter(
-    (id) => id !== 0 && !hasKnownDecimals(AssetsService.getAssetById(id, network))
-  )
+  const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter((id) => {
+    if (id === 0) return false
+    // getAssetById falls back to another network's entry for the same id: only an
+    // entry of THIS network counts as known.
+    const known = AssetsService.getAssetById(id, network)
+    return !(hasKnownDecimals(known) && known.network === network)
+  })
   if (unknown.length === 0) return
   try {
     const params = await fetchAlgodAssetParams(algod, unknown)
