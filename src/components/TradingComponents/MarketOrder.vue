@@ -173,7 +173,10 @@ const executeClick = async (type: 'buy' | 'sell') => {
     const corrected = [
       [pairAsset, resolvedAsset],
       [pairCurrency, resolvedCurrency]
-    ].find(([before, after]) => after != null && after.decimals !== before?.decimals)
+    ].find(
+      ([before, after]) =>
+        after != null && before?.decimalsUnknown === true && after.decimals !== before.decimals
+    )
     if (corrected) {
       toast.add({
         severity: 'warn',

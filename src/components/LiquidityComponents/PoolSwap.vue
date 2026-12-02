@@ -293,6 +293,8 @@ const loadPool = async () => {
 
     await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB)
   } catch (err) {
+    // A superseded run's failure must not wipe the pool the current run loaded.
+    if (stale()) return
     // A pool switch (ammAppId route change) can fail after assetAId/assetBId were
     // already written for the NEW pool but before state.pool itself is (re)set -
     // without this, a stale state.pool from a DIFFERENT, previously-loaded pool

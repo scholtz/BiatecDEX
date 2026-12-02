@@ -75,7 +75,10 @@ const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
 let loadInFlight = false
 const ACCOUNT_LOAD_TIMEOUT_MS = 15_000
-const VALUATIONS_TIMEOUT_MS = 45_000
+// Per valuation chunk: the poll is skipped while a load runs, so a chunk waiting on a
+// hanging dependency (e.g. the ARC-14 token's algod call) must still end; chunks that
+// finished are kept.
+const VALUATION_CHUNK_TIMEOUT_MS = 20_000
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -252,7 +255,12 @@ const fetchValuations = async (
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize)
     try {
-      aggregated.push(...(await fetchTradeAssets(store.state.env, { ids: chunk.join(',') })))
+      aggregated.push(
+        ...(await withTimeout(
+          fetchTradeAssets(store.state.env, { ids: chunk.join(',') }),
+          VALUATION_CHUNK_TIMEOUT_MS
+        ))
+      )
     } catch (e) {
       lastError = e instanceof Error ? e : new Error(String(e))
       // The reporter is unreachable: the remaining chunks would each wait for a timeout.
@@ -354,12 +362,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     let valuationsFailed = false
     if (idsForValuation.length > 0) {
       try {
-        // Bounded as a whole: the poll is skipped while a load runs, so a load waiting on a
-        // hanging dependency (e.g. the ARC-14 token's algod call) must still end.
-        const { valuations, partial: valuationsPartial } = await withTimeout(
-          fetchValuations(idsForValuation),
-          VALUATIONS_TIMEOUT_MS
-        )
+        const { valuations, partial: valuationsPartial } = await fetchValuations(idsForValuation)
         // Partly missing, or an empty answer (reporter warming up) for ids we asked about.
         // (A network without a reporter has no USD prices at all - nothing "temporary".)
         valuationsFailed =

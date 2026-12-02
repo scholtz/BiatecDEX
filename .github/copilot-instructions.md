@@ -1361,7 +1361,7 @@ connections, answers 5xx, or answers empty (#108). The reporter only accelerates
   different endpoints, or three of one (`isTradeApiOutage`: no answer, timeout, 502/503/504 - not 404/429/500, which a
   running reporter answers; failures older than the cooldown expire) open it for 30 s - the policy and its accepted
   trade-offs are written at `tripped`, change them deliberately; meanwhile requests fail at once with `TradeApiUnavailableError` (never counted as a failure); then one
-  probe (slot held 40 s) decides, and any HTTP answer closes it. Callers must treat any throw as "fall back", not
+  probe (slot held 50 s) decides, and any HTTP answer closes it. Callers must treat any throw as "fall back", not
   only `isTradeApiConfigured() === false`.
 - Fallbacks never register an asset with guessed decimals: `scripts/algo/algodAssetParams.ts`
   (`fetchAlgodAssetParams`, bounded concurrency, unknown params left out) supplies name/unit/decimals in

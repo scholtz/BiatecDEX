@@ -3628,6 +3628,11 @@ const unresolvedDecimalsAsset = async (): Promise<
     const asset = AssetsService.getAsset(code, env)
     const resolved = await resolveAssetDecimals(asset, env, algod)
     if (resolved === null && asset) return { asset, corrected: false }
+    // Another network's entry whose decimals differ: the deposit paths re-read that entry
+    // by code, so they would scale with the wrong asset's decimals - refuse.
+    if (resolved && asset && !asset.decimalsUnknown && resolved.decimals !== asset.decimals) {
+      return { asset, corrected: false }
+    }
     // Only a real change of scale needs a re-check (algod may just confirm the decimals).
     if (resolved && asset && resolved.decimals !== asset.decimals) {
       return { asset: resolved, corrected: true }

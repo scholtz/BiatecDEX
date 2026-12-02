@@ -243,7 +243,12 @@ export function useRouteParams() {
     () => AssetsService.customAssetsVersion.value,
     () => {
       const current = store.state.pair
-      if (!current?.asset?.decimalsUnknown && !current?.currency?.decimalsUnknown) return
+      const env = store.state.env
+      // A placeholder, or another network's entry for the id (its decimals belong to a
+      // different asset), is replaced once the registry has the right entry.
+      const needsUpdate = (a?: IAsset) =>
+        !!a && (a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env))
+      if (!needsUpdate(current?.asset) && !needsUpdate(current?.currency)) return
       const pair = AssetsService.selectPrimaryAsset(
         store.state.assetCode,
         store.state.currencyCode,
