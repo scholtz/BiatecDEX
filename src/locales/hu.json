@@ -1,6 +1,8 @@
 {
   "common": {
     "assetDecimalsUnknown": "A(z) {asset} tizedesjegyeinek számát még nem sikerült betölteni a blokkláncról, ezért az összegek nem számíthatók ki biztonságosan. Kérjük, próbálja újra egy pillanat múlva.",
+    "assetDecimalsCorrected": "A(z) {asset} adatai most töltődtek be a blokkláncról. Kérjük, ellenőrizze az árat és az összegeket, majd próbálja újra.",
+    "accountLoadTimeout": "A blokklánc-csomópont nem válaszolt időben. Az egyenlegek hamarosan újra betöltődnek.",
     "languages": {
       "en": "Angol",
       "sk": "Szlovák",

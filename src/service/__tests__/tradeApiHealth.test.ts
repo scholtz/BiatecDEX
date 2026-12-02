@@ -96,6 +96,21 @@ describe('createTradeApiBreaker', () => {
     expect(breaker.tryAcquire('a')).toBe(false)
   })
 
+  it('releaseProbe frees the slot of a probe that ended without an answer', () => {
+    let now = 0
+    const breaker = createTradeApiBreaker({
+      cooldownMs: 30_000,
+      failureThreshold: 1,
+      now: () => now
+    })
+    breaker.recordFailure('a', '/api/pool')
+    now += 30_000
+    expect(breaker.tryAcquire('a')).toBe(true)
+    expect(breaker.tryAcquire('a')).toBe(false)
+    breaker.releaseProbe('a')
+    expect(breaker.tryAcquire('a')).toBe(true)
+  })
+
   it('needs one more failure when only one endpoint keeps failing', () => {
     const breaker = createTradeApiBreaker({ failureThreshold: 2, now: () => 0 })
     breaker.recordFailure('a', '/api/trade')

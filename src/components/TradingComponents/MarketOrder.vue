@@ -167,6 +167,21 @@ const executeClick = async (type: 'buy' | 'sell') => {
     ]).finally(() => {
       state.executing = false
     })
+    // A side was just corrected: the limit price and quantity were entered (and the depth
+    // computed) with the wrong scale, and the pair is being re-applied - stop this click
+    // so the user re-checks them.
+    const corrected = [
+      [pairAsset, resolvedAsset],
+      [pairCurrency, resolvedCurrency]
+    ].find(([before, after]) => after !== before)
+    if (corrected) {
+      toast.add({
+        severity: 'warn',
+        detail: t('common.assetDecimalsCorrected', { asset: corrected[1]!.name }),
+        life: 8000
+      })
+      return
+    }
     // The pair changed during the lookup: the quantity and limit price belong to the old
     // pair - build nothing (the user clicks again on the new pair).
     if (

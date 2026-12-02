@@ -67,6 +67,8 @@ instance.interceptors.response.use(
       // Any other HTTP answer (404, 401, ...) proves the reporter is reachable: close the
       // breaker, or a probe answered with a 4xx would keep it half-open.
       else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)
+      // Neither (e.g. cancelled): a half-open probe must not hold its slot for 50 s.
+      else if (origin) tradeApiBreaker.releaseProbe(origin)
     }
     return Promise.reject(error)
   }

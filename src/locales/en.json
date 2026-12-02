@@ -1,6 +1,8 @@
 {
   "common": {
     "assetDecimalsUnknown": "The decimals of {asset} could not be loaded from the blockchain yet, so amounts cannot be calculated safely. Please try again in a moment.",
+    "assetDecimalsCorrected": "The details of {asset} were just loaded from the blockchain. Please check the price and amounts, then try again.",
+    "accountLoadTimeout": "The blockchain node did not answer in time. Your balances will be loaded again shortly.",
     "languages": {
       "en": "English",
       "sk": "Slovak",

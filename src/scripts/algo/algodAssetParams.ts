@@ -48,19 +48,26 @@ export const fetchAlgodAssetParamsCached = async (
       const one = batch.then((fetched) => fetched.get(id))
       inFlight.set(key, one)
       joined.push([id, one])
-      void one.then((params) => {
-        inFlight.delete(key)
-        if (params) {
-          paramsCache.set(key, params)
-          failedAt.delete(key)
-        } else {
+      void one.then(
+        (params) => {
+          inFlight.delete(key)
+          if (params) {
+            paramsCache.set(key, params)
+            failedAt.delete(key)
+          } else {
+            failedAt.set(key, now())
+          }
+        },
+        () => {
+          // Never kept: a rejected lookup is retried after the usual wait.
+          inFlight.delete(key)
           failedAt.set(key, now())
         }
-      })
+      )
     }
   }
   for (const [id, pending] of joined) {
-    const params = await pending
+    const params = await pending.catch(() => undefined)
     if (params) out.set(id, params)
   }
   return out

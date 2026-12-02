@@ -311,7 +311,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     const account = await withTimeout(
       algod.accountInformation(authStore.account).do(),
       ACCOUNT_LOAD_TIMEOUT_MS,
-      'Timed out loading the account from algod'
+      t('common.accountLoadTimeout')
     )
     if (requestId !== loadToken.value) {
       return
@@ -354,11 +354,15 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     const idsForValuation = Array.from(new Set(nextAssets.map((asset) => asset.assetId)))
 
     const describedByValuation = new Set<number>()
+    const sourcedUnitName = new Set<number>()
     let valuationsFailed = false
     if (idsForValuation.length > 0) {
       try {
         const valuations = await fetchValuations(idsForValuation)
-        valuationsFailed = valuationsPartial
+        // Partly missing, or an empty answer (reporter warming up) for ids we asked about.
+        // (A network without a reporter has no USD prices at all - nothing "temporary".)
+        valuationsFailed =
+          valuationsPartial || (valuations.length === 0 && isTradeApiConfigured(network))
         if (requestId !== loadToken.value) return
         const valuationMap = new Map<number, BiatecAsset>()
         valuations.forEach((asset) => {
@@ -373,6 +377,7 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
           }
           if (valuation.params?.unitName) {
             row.symbol = valuation.params.unitName
+            sourcedUnitName.add(row.assetId)
           }
           // ALGO is always 6 decimals — never let valuation metadata change it.
           if (row.assetId !== 0 && typeof valuation.params?.decimals === 'number') {
@@ -419,7 +424,10 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
         }
         row.decimals = p.decimals
         if (p.name) row.name = p.name
-        if (p.unitName) row.symbol = p.unitName
+        if (p.unitName) {
+          row.symbol = p.unitName
+          sourcedUnitName.add(row.assetId)
+        }
       }
     }
 
@@ -437,7 +445,8 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
           assetId: row.assetId,
           network: network,
           name: row.name,
-          unitName: row.symbol || undefined,
+          // Only a unit name a source gave - never the placeholder's own symbol.
+          unitName: sourcedUnitName.has(row.assetId) ? row.symbol : undefined,
           decimals: row.decimals
         }
       ]
