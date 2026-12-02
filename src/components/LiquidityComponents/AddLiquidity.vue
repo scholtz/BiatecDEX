@@ -3628,7 +3628,10 @@ const unresolvedDecimalsAsset = async (): Promise<
     const asset = AssetsService.getAsset(code, env)
     const resolved = await resolveAssetDecimals(asset, env, algod)
     if (resolved === null && asset) return { asset, corrected: false }
-    if (resolved && resolved !== asset) return { asset: resolved, corrected: true }
+    // Only a real change of scale needs a re-check (algod may just confirm the decimals).
+    if (resolved && asset && resolved.decimals !== asset.decimals) {
+      return { asset: resolved, corrected: true }
+    }
   }
   return undefined
 }

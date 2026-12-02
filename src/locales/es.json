@@ -3,6 +3,7 @@
     "assetDecimalsUnknown": "Aún no se han podido cargar desde la blockchain los decimales de {asset}, por lo que los importes no se pueden calcular de forma segura. Inténtelo de nuevo en un momento.",
     "assetDecimalsCorrected": "Los datos de {asset} se acaban de cargar desde la blockchain. Revise el precio y los importes e inténtelo de nuevo.",
     "accountLoadTimeout": "El nodo de la blockchain no respondió a tiempo. Los saldos se volverán a cargar en breve.",
+    "tradeReporterUnavailable": "el servicio del historial de operaciones no está disponible temporalmente; el trading funciona con normalidad",
     "languages": {
       "en": "Inglés",
       "sk": "Eslovaco",

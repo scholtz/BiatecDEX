@@ -3,6 +3,7 @@
     "assetDecimalsUnknown": "Počet desatinných miest aktíva {asset} sa zatiaľ nepodarilo načítať z blockchainu, preto nie je možné bezpečne vypočítať sumy. Skúste to prosím o chvíľu znova.",
     "assetDecimalsCorrected": "Údaje o aktíve {asset} sa práve načítali z blockchainu. Skontrolujte prosím cenu a sumy a skúste to znova.",
     "accountLoadTimeout": "Uzol blockchainu neodpovedal včas. Zostatky sa čoskoro načítajú znova.",
+    "tradeReporterUnavailable": "služba histórie obchodov je dočasne nedostupná - samotné obchodovanie funguje ako zvyčajne",
     "languages": {
       "en": "Angličtina",
       "sk": "Slovenčina",

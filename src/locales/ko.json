@@ -3,6 +3,7 @@
     "assetDecimalsUnknown": "블록체인에서 {asset}의 소수 자릿수를 아직 불러오지 못해 금액을 안전하게 계산할 수 없습니다. 잠시 후 다시 시도해 주세요.",
     "assetDecimalsCorrected": "{asset}의 정보를 방금 블록체인에서 불러왔습니다. 가격과 금액을 확인한 후 다시 시도해 주세요.",
     "accountLoadTimeout": "블록체인 노드가 제때 응답하지 않았습니다. 잔액을 곧 다시 불러옵니다.",
+    "tradeReporterUnavailable": "거래 내역 서비스를 일시적으로 사용할 수 없습니다. 거래 자체는 평소처럼 작동합니다",
     "languages": {
       "en": "영어",
       "sk": "슬로바키아어",

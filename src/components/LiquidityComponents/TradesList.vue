@@ -17,6 +17,7 @@ import {
 } from '../../scripts/trades/tradePage'
 import { AssetsService } from '../../service/AssetsService'
 import { signalrService } from '../../service/signalrService'
+import { isTradeApiOutage, TradeApiUnavailableError } from '@/service/tradeApiHealth'
 import { getScanExplorerBaseUrl } from '../../service/tradeApi'
 import type { SubscriptionFilter } from '../../types/SubscriptionFilter'
 import type { AMMTrade } from '../../types/algorand'
@@ -326,7 +327,13 @@ const loadTrades = async () => {
     if (requestToken !== lastRequestToken) {
       return
     }
-    state.error = error instanceof Error ? error.message : String(error)
+    // Reporter down (#108): a localized fragment, not the raw transport error.
+    state.error =
+      error instanceof TradeApiUnavailableError || isTradeApiOutage(error)
+        ? t('common.tradeReporterUnavailable')
+        : error instanceof Error
+          ? error.message
+          : String(error)
     state.trades = []
     state.hasMore = false
   } finally {

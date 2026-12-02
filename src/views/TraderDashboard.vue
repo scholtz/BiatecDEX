@@ -75,6 +75,7 @@ const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
 let loadInFlight = false
 const ACCOUNT_LOAD_TIMEOUT_MS = 15_000
+const VALUATIONS_TIMEOUT_MS = 45_000
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -356,7 +357,12 @@ const loadAccountAssets = async (showLoading = true, explicitRefresh = false) =>
     let valuationsFailed = false
     if (idsForValuation.length > 0) {
       try {
-        const { valuations, partial: valuationsPartial } = await fetchValuations(idsForValuation)
+        // Bounded as a whole: the poll is skipped while a load runs, so a load waiting on a
+        // hanging dependency (e.g. the ARC-14 token's algod call) must still end.
+        const { valuations, partial: valuationsPartial } = await withTimeout(
+          fetchValuations(idsForValuation),
+          VALUATIONS_TIMEOUT_MS
+        )
         // Partly missing, or an empty answer (reporter warming up) for ids we asked about.
         // (A network without a reporter has no USD prices at all - nothing "temporary".)
         valuationsFailed =

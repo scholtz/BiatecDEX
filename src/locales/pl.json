@@ -3,6 +3,7 @@
     "assetDecimalsUnknown": "Nie udało się jeszcze pobrać z blockchaina liczby miejsc dziesiętnych {asset}, więc kwot nie można bezpiecznie obliczyć. Spróbuj ponownie za chwilę.",
     "assetDecimalsCorrected": "Dane {asset} zostały właśnie pobrane z blockchaina. Sprawdź cenę i kwoty, a następnie spróbuj ponownie.",
     "accountLoadTimeout": "Węzeł blockchaina nie odpowiedział na czas. Salda zostaną wkrótce wczytane ponownie.",
+    "tradeReporterUnavailable": "usługa historii transakcji jest chwilowo niedostępna - sam handel działa normalnie",
     "languages": {
       "en": "Angielski",
       "sk": "Słowacki",
