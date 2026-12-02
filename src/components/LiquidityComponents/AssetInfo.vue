@@ -130,9 +130,13 @@ const selectedPair = computed<PairOption | null>({
     // kept showing the store's initial EUR/USD pair.
     void AssetsService.customAssetsVersion.value
     const network = store.state.env
-    const asset = AssetsService.getAsset(store.state.assetCode, network) ?? store.state.pair.asset
-    const currency =
-      AssetsService.getAsset(store.state.currencyCode, network) ?? store.state.pair.currency
+    const routeAsset = AssetsService.getAsset(store.state.assetCode, network)
+    const routeCurrency = AssetsService.getAsset(store.state.currencyCode, network)
+    // Both sides from the route, or both from the store pair - never a mix of the two.
+    const [asset, currency] =
+      routeAsset && routeCurrency
+        ? [routeAsset, routeCurrency]
+        : [store.state.pair.asset, store.state.pair.currency]
     return asset && currency ? toPairOption(asset, currency) : null
   },
   set: (option: PairOption | null) => {

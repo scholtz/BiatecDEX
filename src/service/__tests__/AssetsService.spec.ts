@@ -1,5 +1,20 @@
 import { describe, it, expect, vi } from 'vitest'
-import { AssetsService } from '../AssetsService'
+import { AssetsService, markLegacyGuessedDecimals } from '../AssetsService'
+import type { IAsset } from '@/interface/IAsset'
+
+const base = (assetId: number): IAsset => ({
+  assetId,
+  name: '',
+  symbol: '',
+  code: `asa${assetId}`,
+  decimals: 0,
+  isCurrency: false,
+  isAsa: true,
+  isArc200: false,
+  quotes: [],
+  network: 'unit-test-net',
+  precision: 1
+})
 
 describe('AssetsService.getAsset case-insensitive lookup', () => {
   it('should return VoteCoin asset with lowercase code', () => {
@@ -191,6 +206,27 @@ describe('AssetsService.ensureCustomAssets (batched registration)', () => {
     expect(fixed.name).toBe('Real')
     expect(fixed.symbol).toBe('REAL')
     expect(AssetsService.getAssetById(900060, network)?.decimals).toBe(6)
+  })
+
+  it('keeps the other settings of an entry it corrects (isCurrency)', () => {
+    AssetsService.ensureCustomAssets([{ assetId: 900062, network, isCurrency: true }])
+    const [fixed] = AssetsService.ensureCustomAssets([{ assetId: 900062, network, decimals: 6 }])
+    expect(fixed.decimals).toBe(6)
+    expect(fixed.isCurrency).toBe(true)
+    expect(fixed.decimalsUnknown).toBeUndefined()
+  })
+
+  it('flags entries persisted by older builds with guessed decimals (synthetic name, 0 decimals)', () => {
+    const out = markLegacyGuessedDecimals({
+      asa1: { ...base(1), name: 'Asset #1', decimals: 0 },
+      asa2: { ...base(2), name: 'Real Name', decimals: 0 },
+      asa3: { ...base(3), name: 'Asset #3', decimals: 6 },
+      ALGO: { ...base(0), name: 'Asset #0', decimals: 0 }
+    })
+    expect(out.asa1!.decimalsUnknown).toBe(true)
+    expect(out.asa2!.decimalsUnknown).toBeUndefined()
+    expect(out.asa3!.decimalsUnknown).toBeUndefined()
+    expect(out.ALGO!.decimalsUnknown).toBeUndefined()
   })
 
   it('never overwrites an entry whose decimals were known', () => {

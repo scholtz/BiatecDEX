@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "Trader-Dashboard",
       "subtitle": "Überprüfen Sie Ihre angemeldeten Assets, Salden und Live-USD-Bewertungen.",
+      "valuationsUnavailable": "USD-Preise sind vorübergehend nicht verfügbar. Die Salden kommen direkt aus der Blockchain, der Handel funktioniert wie gewohnt.",
       "selection": {
         "assetLabel": "Mein Asset",
         "currencyLabel": "Quote-Asset",

@@ -100,7 +100,24 @@ describe('createTradeApiBreaker', () => {
     advance(30_000)
     expect(breaker.tryAcquire('a')).toBe(true)
     // the probe vanished (no success/failure recorded): a new probe is allowed later
-    advance(30_000)
+    advance(60_000)
+    expect(breaker.tryAcquire('a')).toBe(true)
+  })
+
+  it('keeps the probe slot for as long as the slowest request may legitimately run', () => {
+    let now = 0
+    const breaker = createTradeApiBreaker({
+      cooldownMs: 30_000,
+      probeTimeoutMs: 40_000,
+      now: () => now
+    })
+    breaker.recordFailure('a')
+    now += 30_000
+    expect(breaker.tryAcquire('a')).toBe(true)
+    // asset-stat (30 s) + ARC-14 token (5 s) still running: no second probe
+    now += 35_000
+    expect(breaker.tryAcquire('a')).toBe(false)
+    now += 5_000
     expect(breaker.tryAcquire('a')).toBe(true)
   })
 })

@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "Kereskedői panel",
       "subtitle": "Tekintse át az opt-in eszközöket, egyenlegeket és az élő USD értékeléseket.",
+      "valuationsUnavailable": "Az USD árak átmenetileg nem érhetők el. Az egyenlegek közvetlenül a blokkláncról származnak, a kereskedés a megszokott módon működik.",
       "selection": {
         "assetLabel": "Saját eszközöm",
         "currencyLabel": "Kvótázó eszköz",

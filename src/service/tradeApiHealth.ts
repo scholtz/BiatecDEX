@@ -48,9 +48,12 @@ interface BreakerEntry {
 }
 
 export const createTradeApiBreaker = (
-  options: { cooldownMs?: number; now?: () => number } = {}
+  options: { cooldownMs?: number; probeTimeoutMs?: number; now?: () => number } = {}
 ): TradeApiBreaker => {
   const cooldownMs = options.cooldownMs ?? 30_000
+  // Longest a probe may legitimately run (asset-stat's 30 s deadline + the 5 s ARC-14
+  // token deadline) before its slot is handed to another request.
+  const probeTimeoutMs = options.probeTimeoutMs ?? 40_000
   const now = options.now ?? (() => Date.now())
   const entries = new Map<string, BreakerEntry>()
 
@@ -61,8 +64,8 @@ export const createTradeApiBreaker = (
       const t = now()
       if (t < entry.openUntil) return false
       // Half-open: one probe at a time. A probe that never reported back (should not
-      // happen - every request has a timeout) frees the slot after another cooldown.
-      if (entry.probeStartedAt !== null && t - entry.probeStartedAt < cooldownMs) return false
+      // happen - every request has a deadline) frees the slot after probeTimeoutMs.
+      if (entry.probeStartedAt !== null && t - entry.probeStartedAt < probeTimeoutMs) return false
       entry.probeStartedAt = t
       return true
     },

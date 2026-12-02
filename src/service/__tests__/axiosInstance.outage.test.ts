@@ -83,6 +83,40 @@ describe('axiosInstance (trade reporter client)', () => {
     expect(tradeApiBreaker.isOpen(new URL(base).origin)).toBe(false)
   })
 
+  // Review finding: a probe answered with a 4xx left the probe slot taken, so the breaker
+  // stayed half-open (failing every request) although the reporter had recovered.
+  it('closes the breaker when the probe gets any HTTP answer, even a 4xx', async () => {
+    vi.useFakeTimers()
+    try {
+      const base = freshBase()
+      const origin = new URL(base).origin
+      const down = vi.fn((config: InternalAxiosRequestConfig) =>
+        Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
+      )
+      await expect(axiosInstance({ url: `${base}/api/pool`, adapter: down })).rejects.toThrow()
+      expect(tradeApiBreaker.isOpen(origin)).toBe(true)
+      await vi.advanceTimersByTimeAsync(31_000)
+      const notFound = vi.fn((config: InternalAxiosRequestConfig) =>
+        Promise.reject(
+          new AxiosError('nf', 'ERR_BAD_REQUEST', config, undefined, {
+            status: 404,
+            statusText: '',
+            headers: {},
+            config: { headers: new AxiosHeaders() },
+            data: null
+          })
+        )
+      )
+      await expect(axiosInstance({ url: `${base}/api/x`, adapter: notFound })).rejects.toThrow()
+      expect(tradeApiBreaker.isOpen(origin)).toBe(false)
+      const next = vi.fn(ok)
+      await axiosInstance({ url: `${base}/api/pool`, adapter: next })
+      expect(next).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not wait forever for the ARC-14 token (algod hanging)', async () => {
     vi.useFakeTimers()
     try {

@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "Obchodnícky panel",
       "subtitle": "Pozrite si svoje prihlásené aktíva, zostatky a ich aktuálnu hodnotu v USD.",
+      "valuationsUnavailable": "Ceny v USD sú dočasne nedostupné. Zostatky sa načítavajú priamo z blockchainu a obchodovanie funguje ako zvyčajne.",
       "selection": {
         "assetLabel": "Moje aktívum",
         "currencyLabel": "Kótovacie aktívum",

@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "Dashboard trader",
       "subtitle": "Revisiona i tuoi asset optati, saldi e valutazioni USD in tempo reale.",
+      "valuationsUnavailable": "I prezzi in USD non sono temporaneamente disponibili. I saldi provengono direttamente dalla blockchain e il trading funziona normalmente.",
       "selection": {
         "assetLabel": "Il mio asset",
         "currencyLabel": "Asset di quotazione",

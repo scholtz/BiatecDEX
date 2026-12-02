@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "Trader dashboard",
       "subtitle": "Review your opted-in assets, balances, and live USD valuations.",
+      "valuationsUnavailable": "USD prices are temporarily unavailable. Balances come straight from the blockchain and trading works as usual.",
       "selection": {
         "assetLabel": "My asset",
         "currencyLabel": "Quote asset",

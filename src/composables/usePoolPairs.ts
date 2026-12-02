@@ -4,7 +4,7 @@ import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchBiatecPools, isTradeApiConfigured } from '@/service/tradeApi'
 import { getPools } from 'biatec-concentrated-liquidity-amm'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import {
   buildPairGraph,
@@ -101,7 +101,7 @@ const registerUnknownPoolAssets = async (
   pools: PairPool[]
 ): Promise<void> => {
   const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter(
-    (id) => id !== 0 && !AssetsService.getAssetById(id, network)
+    (id) => id !== 0 && !hasKnownDecimals(AssetsService.getAssetById(id, network))
   )
   if (unknown.length === 0) return
   try {

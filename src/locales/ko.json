@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "트레이더 대시보드",
       "subtitle": "선택된 자산, 잔액 및 실시간 USD 평가를 검토하세요.",
+      "valuationsUnavailable": "USD 가격을 일시적으로 사용할 수 없습니다. 잔액은 블록체인에서 직접 가져오며 거래는 평소처럼 작동합니다.",
       "selection": {
         "assetLabel": "내 자산",
         "currencyLabel": "견적 자산",

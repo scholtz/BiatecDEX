@@ -18,7 +18,7 @@ import {
   isTradeApiConfigured,
   getScanExplorerBaseUrl
 } from '@/service/tradeApi'
-import { AssetsService, type CustomAssetInput } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals, type CustomAssetInput } from '@/service/AssetsService'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { useCreatePool } from '@/composables/useCreatePool'
 import Skeleton from 'primevue/skeleton'
@@ -395,9 +395,11 @@ const totalTvl = computed(() => {
 // Until the first load settles the sum is unknown, so show a skeleton rather than "$0"; after a
 // failed load show a dash instead of a misleading zero.
 const totalTvlPending = computed(() => !state.hasLoaded && !state.error)
-const totalTvlText = computed(() =>
-  state.hasLoaded || !state.error ? formatUsd(totalTvl.value) : '—'
-)
+const totalTvlText = computed(() => {
+  // No USD prices (trade reporter down, #108): the sum is unknown, not $0.
+  if (state.assetRows.some((row) => row.tvlUsdKnown === false)) return '—'
+  return state.hasLoaded || !state.error ? formatUsd(totalTvl.value) : '—'
+})
 
 const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
   // USD valuations come from the trade API; skip when not configured for the
@@ -835,7 +837,8 @@ const loadAllAssets = async (showLoading = true) => {
     const algodParams = new Map<number, AlgodAssetParams>()
     const needAlgod = Array.from(assetDataMap.keys()).filter(
       (id) =>
-        !assetCatalogById.value.has(id) && valuationMap.get(id)?.params?.decimals === undefined
+        !hasKnownDecimals(assetCatalogById.value.get(id)) &&
+        valuationMap.get(id)?.params?.decimals === undefined
     )
     if (needAlgod.length > 0) {
       try {
@@ -892,7 +895,7 @@ const loadAllAssets = async (showLoading = true) => {
     // measured to freeze the tab on a cold customAssets cache.
     const missingAssetInputs: CustomAssetInput[] = []
     for (const assetId of assetDataMap.keys()) {
-      if (assetCatalogById.value.has(assetId)) continue
+      if (hasKnownDecimals(assetCatalogById.value.get(assetId))) continue
       const meta = metaOf(assetId)
       // Unknown decimals: shown below without registering, never stored as a guess.
       if (meta.decimals === undefined) continue
@@ -921,9 +924,11 @@ const loadAllAssets = async (showLoading = true) => {
       // (see ensureCustomAssets' algoAsset handling) on a network with no
       // curated ALGO entry of its own.
       const meta = metaOf(assetId)
-      const asset =
-        assetCatalogById.value.get(assetId) ??
-        (meta.decimals !== undefined
+      const catalogAsset = assetCatalogById.value.get(assetId)
+      // A placeholder registered without decimals is corrected by ensureCustomAsset below.
+      const asset = hasKnownDecimals(catalogAsset)
+        ? catalogAsset
+        : meta.decimals !== undefined
           ? AssetsService.ensureCustomAsset({
               assetId,
               network: store.state.env,
@@ -931,7 +936,7 @@ const loadAllAssets = async (showLoading = true) => {
               unitName: meta.unitName ?? undefined,
               decimals: meta.decimals
             })
-          : undefined)
+          : catalogAsset
 
       // Get asset information from catalog or valuation/algod or fallback
       const decimals = asset?.decimals ?? meta.decimals ?? 0
@@ -971,7 +976,9 @@ const loadAllAssets = async (showLoading = true) => {
         assetTvl: assetTvlUsd,
         otherAssetTvl: otherAssetTvlUsd,
         totalTvlUsd,
-        tvlUsdKnown: usdPrice !== undefined,
+        // Unknown only when no USD prices could be loaded at all; with valuations, a
+        // missing price is a $0 side and the $100 minimum applies as usual.
+        tvlUsdKnown: valuationMap.size > 0 || usdPrice !== undefined,
         hasLiquidity:
           data.assetTvl > 0 ||
           Array.from(data.otherAssetTvlContributions.values()).some((balance) => balance > 0),

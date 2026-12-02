@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "交易员面板",
       "subtitle": "查看您的已选择加入资产、余额和实时 USD 估值。",
+      "valuationsUnavailable": "USD 价格暂时不可用。余额直接来自区块链，交易照常进行。",
       "selection": {
         "assetLabel": "我的资产",
         "currencyLabel": "报价资产",

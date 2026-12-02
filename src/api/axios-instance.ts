@@ -73,9 +73,12 @@ instance.interceptors.response.use(
     return response
   },
   (error: unknown) => {
-    if (isTradeApiOutage(error) && axios.isAxiosError(error) && error.config) {
+    if (axios.isAxiosError(error) && error.config) {
       const origin = originOf(error.config)
-      if (origin) tradeApiBreaker.recordFailure(origin)
+      if (origin && isTradeApiOutage(error)) tradeApiBreaker.recordFailure(origin)
+      // Any other HTTP answer (404, 401, ...) proves the reporter is reachable: close the
+      // breaker, or a probe answered with a 4xx would keep it half-open.
+      else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)
     }
     return Promise.reject(error)
   }

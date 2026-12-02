@@ -254,7 +254,28 @@ const loadCustomAssets = (): { [key: string]: IAsset } => {
   }
 }
 
-let customAssets: { [key: string]: IAsset } = loadCustomAssets()
+/**
+ * Entries persisted by builds before #108 could carry a guessed 0 decimals without the
+ * `decimalsUnknown` flag (registered with neither name nor decimals: synthetic
+ * `Asset #<id>` name). Flag them so the next source that knows the decimals replaces them.
+ */
+export const markLegacyGuessedDecimals = (entries: {
+  [key: string]: IAsset
+}): { [key: string]: IAsset } => {
+  const out: { [key: string]: IAsset } = {}
+  for (const [key, asset] of Object.entries(entries)) {
+    const guessed =
+      asset.assetId !== 0 && asset.decimals === 0 && asset.name === `Asset #${asset.assetId}`
+    out[key] = guessed && !asset.decimalsUnknown ? { ...asset, decimalsUnknown: true } : asset
+  }
+  return out
+}
+
+/** Whether an asset's decimals can be trusted (not a placeholder registered without them). */
+export const hasKnownDecimals = (asset: IAsset | undefined | null): asset is IAsset =>
+  !!asset && asset.decimalsUnknown !== true
+
+let customAssets: { [key: string]: IAsset } = markLegacyGuessedDecimals(loadCustomAssets())
 
 const persistCustomAssets = () => {
   if (typeof window === 'undefined') return
@@ -385,6 +406,8 @@ export const AssetsService = {
 
       const code = input.assetId === 0 ? 'ALGO' : `asa${input.assetId}`
       const asset: IAsset = {
+        // A corrected entry keeps its other settings (isCurrency, quotes, ...).
+        ...(upgrade ? existing : {}),
         assetId: input.assetId,
         name:
           input.name ||
@@ -397,18 +420,19 @@ export const AssetsService = {
           (input.assetId === 0 ? 'ALGO' : code),
         code,
         decimals: input.decimals ?? (input.assetId === 0 ? 6 : 0),
-        ...(input.decimals === undefined && input.assetId !== 0 ? { decimalsUnknown: true } : {}),
         // Defaults to NOT a currency: an arbitrary newly-discovered live asset
         // shouldn't flood every "currency" (quote) dropdown - it's still fully
         // selectable as the "asset" (base) side either way. Pass isCurrency: true
         // explicitly for tokens that should also appear as a quote option.
-        isCurrency: input.isCurrency ?? false,
+        isCurrency: input.isCurrency ?? (upgrade ? existing.isCurrency : false),
         isAsa: true,
         isArc200: false,
-        quotes: [1, 10, 100, 1000],
+        quotes: upgrade ? existing.quotes : [1, 10, 100, 1000],
         network: input.network,
-        precision: 1
+        precision: upgrade ? existing.precision : 1
       }
+      if (upgrade) delete asset.decimalsUnknown
+      else if (input.decimals === undefined && input.assetId !== 0) asset.decimalsUnknown = true
       // additions is keyed by `code` (asa<id>/ALGO), not network, matching how
       // customAssets itself is stored/persisted below - pre-existing across
       // separate calls too, but a single ensureCustomAssets() batch must not

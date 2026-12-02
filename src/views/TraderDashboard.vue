@@ -16,7 +16,7 @@ import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { useLiveAssetCatalog } from '@/composables/useLiveAssetCatalog'
 import { usePoolPairs } from '@/composables/usePoolPairs'
@@ -48,6 +48,8 @@ const router = useRouter()
 const state = reactive({
   isLoading: false,
   error: '',
+  // Trade reporter down (#108): balances are shown without USD values - say why.
+  valuationsUnavailable: false,
   assets: [] as DashboardAsset[]
 })
 
@@ -264,6 +266,7 @@ const loadAccountAssets = async (showLoading = true) => {
   if (!authStore.isAuthenticated || !authStore.account || !activeNetworkConfig.value) {
     state.assets = []
     state.error = ''
+    state.valuationsUnavailable = false
     return
   }
 
@@ -317,6 +320,7 @@ const loadAccountAssets = async (showLoading = true) => {
     const idsForValuation = Array.from(new Set(nextAssets.map((asset) => asset.assetId)))
 
     const describedByValuation = new Set<number>()
+    let valuationsFailed = false
     if (idsForValuation.length > 0) {
       try {
         const valuations = await fetchValuations(idsForValuation)
@@ -347,6 +351,7 @@ const loadAccountAssets = async (showLoading = true) => {
         // Trade reporter down (#108): balances stay correct (algod below), only the USD
         // values are missing - not an error that should replace the portfolio.
         console.warn('Trader dashboard: USD valuations unavailable', valuationError)
+        valuationsFailed = true
       }
     }
 
@@ -357,13 +362,15 @@ const loadAccountAssets = async (showLoading = true) => {
     const needParams = nextAssets.filter(
       (row) =>
         row.assetId !== 0 &&
-        !assetCatalogById.value.get(row.assetId) &&
+        !hasKnownDecimals(assetCatalogById.value.get(row.assetId)) &&
         !describedByValuation.has(row.assetId)
     )
     if (needParams.length > 0) {
+      // Blocking on purpose: rendering first would show 0-decimal balances for a moment.
       const params = await fetchAlgodAssetParams(
         algod,
-        needParams.map((row) => row.assetId)
+        needParams.map((row) => row.assetId),
+        { concurrency: 16 }
       )
       if (requestId !== loadToken.value) return
       for (const row of needParams) {
@@ -373,11 +380,20 @@ const loadAccountAssets = async (showLoading = true) => {
         if (p.name) row.name = p.name
         if (p.unitName) row.symbol = p.unitName
       }
+      // Correct placeholders stored without decimals, so every screen gets them right.
+      const corrections = needParams.flatMap((row) => {
+        const p = params.get(row.assetId)
+        const placeholder = assetCatalogById.value.get(row.assetId)
+        return p && placeholder ? [{ assetId: row.assetId, network: store.state.env, ...p }] : []
+      })
+      if (corrections.length > 0) AssetsService.ensureCustomAssets(corrections)
     }
 
     nextAssets.forEach((row) => {
       const managed = assetCatalogById.value.get(row.assetId)
-      if (managed) {
+      if (managed) row.code = managed.code
+      // A placeholder registered without decimals must not override algod/reporter data.
+      if (hasKnownDecimals(managed)) {
         row.name = managed.name ?? row.name
         row.symbol = managed.symbol ?? row.symbol
         row.code = managed.code
@@ -399,6 +415,7 @@ const loadAccountAssets = async (showLoading = true) => {
       return a.name.localeCompare(b.name)
     })
 
+    state.valuationsUnavailable = valuationsFailed
     state.assets = nextAssets
     await nextTick()
     ensureSelections()
@@ -596,6 +613,14 @@ onUnmounted(() => {
       </div>
       <Card class="mx-0">
         <template #content>
+          <Message
+            v-if="state.valuationsUnavailable && !state.error"
+            severity="warn"
+            class="mb-3"
+            data-cy="trader-valuations-unavailable"
+          >
+            {{ t('views.traderDashboard.valuationsUnavailable') }}
+          </Message>
           <Message v-if="state.error" severity="error" class="mb-3">
             {{ t('views.traderDashboard.errors.loadFailed', { message: state.error }) }}
           </Message>

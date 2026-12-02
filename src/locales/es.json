@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "Panel de trader",
       "subtitle": "Revise sus activos inscritos, saldos y valoraciones USD en vivo.",
+      "valuationsUnavailable": "Los precios en USD no están disponibles temporalmente. Los saldos provienen directamente de la blockchain y el trading funciona con normalidad.",
       "selection": {
         "assetLabel": "Mi activo",
         "currencyLabel": "Activo cotizado",

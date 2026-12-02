@@ -422,6 +422,7 @@
     "traderDashboard": {
       "title": "Panel tradera",
       "subtitle": "Przeglądaj swoje aktywa z opt-in, salda oraz bieżącą wycenę w USD.",
+      "valuationsUnavailable": "Ceny w USD są chwilowo niedostępne. Salda pochodzą bezpośrednio z blockchaina, a handel działa normalnie.",
       "selection": {
         "assetLabel": "Moje aktywo",
         "currencyLabel": "Aktywo kwotujące",
