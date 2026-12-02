@@ -4,6 +4,8 @@ import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchBiatecPools, isTradeApiConfigured } from '@/service/tradeApi'
 import { getPools } from 'biatec-concentrated-liquidity-amm'
+import { AssetsService } from '@/service/AssetsService'
+import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import {
   buildPairGraph,
   getAllPairs,
@@ -83,6 +85,36 @@ const mapPoolToPairPool = (p: {
     assetA: p.assetIdA,
     assetB: p.assetIdB,
     tvlUsd: (p.totalTVLAssetAInUSD ?? 0) + (p.totalTVLAssetBInUSD ?? 0)
+  }
+}
+
+/**
+ * On-chain fallback only (#108): the reporter's asset catalog is what normally names the
+ * pooled assets, so while it is down a pair whose asset this browser has never seen
+ * would be missing from every selector (AssetInfo skips pairs with an unknown side).
+ * Register those assets from algod - with their real decimals, never a guess - in the
+ * background; selectors pick them up through AssetsService.customAssetsVersion.
+ */
+const registerUnknownPoolAssets = async (
+  network: string,
+  algod: NonNullable<ReturnType<typeof getAlgodClient>>,
+  pools: PairPool[]
+): Promise<void> => {
+  const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter(
+    (id) => id !== 0 && !AssetsService.getAssetById(id, network)
+  )
+  if (unknown.length === 0) return
+  try {
+    const params = await fetchAlgodAssetParams(algod, unknown)
+    const inputs = unknown.flatMap((assetId) => {
+      const p = params?.get(assetId)
+      return p
+        ? [{ assetId, network, name: p.name, unitName: p.unitName, decimals: p.decimals }]
+        : []
+    })
+    if (inputs.length > 0) AssetsService.ensureCustomAssets(inputs)
+  } catch (error) {
+    console.error('usePoolPairs: algod asset metadata lookup failed', network, error)
   }
 }
 
@@ -167,6 +199,7 @@ const loadNetwork = (
             tvlUsd: 0
           }))
           onChainSucceeded = true
+          void registerUnknownPoolAssets(network, algod, pairPools)
         }
       } catch (error) {
         console.error('usePoolPairs: on-chain pool fallback failed', network, error)

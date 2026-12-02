@@ -1,0 +1,67 @@
+import { describe, it, expect, vi } from 'vitest'
+import type algosdk from 'algosdk'
+import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+
+const algodWith = (
+  byId: Record<number, { name?: string; unitName?: string; decimals?: number | bigint } | Error>
+) => {
+  const getAssetByID = vi.fn((id: number | bigint) => ({
+    do: async () => {
+      const entry = byId[Number(id)]
+      if (entry === undefined) throw new Error('404')
+      if (entry instanceof Error) throw entry
+      return { params: entry }
+    }
+  }))
+  // Only getAssetByID is used by fetchAlgodAssetParams; a full Algodv2 is not needed here.
+  return { algod: { getAssetByID } as unknown as algosdk.Algodv2, getAssetByID }
+}
+
+describe('fetchAlgodAssetParams', () => {
+  it('reads name, unit name and decimals from algod', async () => {
+    const { algod } = algodWith({ 31566704: { name: 'USDC', unitName: 'USDC', decimals: 6n } })
+    const out = await fetchAlgodAssetParams(algod, [31566704])
+    expect(out.get(31566704)).toEqual({ name: 'USDC', unitName: 'USDC', decimals: 6 })
+  })
+
+  it('knows ALGO without a lookup', async () => {
+    const { algod, getAssetByID } = algodWith({})
+    const out = await fetchAlgodAssetParams(algod, [0])
+    expect(out.get(0)).toEqual({ name: 'Algorand', unitName: 'ALGO', decimals: 6 })
+    expect(getAssetByID).not.toHaveBeenCalled()
+  })
+
+  it('leaves out assets whose params could not be read - decimals are never guessed', async () => {
+    const { algod } = algodWith({
+      1: new Error('down'),
+      2: { name: 'NoDecimals' },
+      3: { decimals: 0 }
+    })
+    const out = await fetchAlgodAssetParams(algod, [1, 2, 3, 4])
+    expect(out.has(1)).toBe(false)
+    expect(out.has(2)).toBe(false)
+    expect(out.has(4)).toBe(false)
+    expect(out.get(3)).toEqual({ name: undefined, unitName: undefined, decimals: 0 })
+  })
+
+  it('looks every id up once, with bounded concurrency', async () => {
+    let running = 0
+    let peak = 0
+    const getAssetByID = vi.fn(() => ({
+      do: async () => {
+        running++
+        peak = Math.max(peak, running)
+        await new Promise((r) => setTimeout(r, 2))
+        running--
+        return { params: { decimals: 2 } }
+      }
+    }))
+    // Only getAssetByID is used by fetchAlgodAssetParams; a full Algodv2 is not needed here.
+    const algod = { getAssetByID } as unknown as algosdk.Algodv2
+    const ids = Array.from({ length: 30 }, (_, i) => i + 1)
+    const out = await fetchAlgodAssetParams(algod, [...ids, ...ids], { concurrency: 5 })
+    expect(out.size).toBe(30)
+    expect(getAssetByID).toHaveBeenCalledTimes(30)
+    expect(peak).toBeLessThanOrEqual(5)
+  })
+})

@@ -374,7 +374,11 @@ export const AssetsService = {
       // (id 0) is the one id that is identical on every chain, so any existing
       // entry is fine there.
       const existing = byKey.get(`${id}:${input.network}`) ?? (id === 0n ? algoAsset : undefined)
-      if (existing) {
+      // An entry registered without decimals (stored as 0) is replaced as soon as a
+      // source knows them - otherwise a guess made while the trade reporter was down
+      // would stay persisted and mis-scale the asset's amounts for good (#108).
+      const upgrade = existing?.decimalsUnknown === true && input.decimals !== undefined
+      if (existing && !upgrade) {
         results.push(existing)
         continue
       }
@@ -382,10 +386,18 @@ export const AssetsService = {
       const code = input.assetId === 0 ? 'ALGO' : `asa${input.assetId}`
       const asset: IAsset = {
         assetId: input.assetId,
-        name: input.name || (input.assetId === 0 ? 'Algorand' : `Asset #${input.assetId}`),
-        symbol: input.unitName || input.name || (input.assetId === 0 ? 'ALGO' : code),
+        name:
+          input.name ||
+          (upgrade ? existing.name : undefined) ||
+          (input.assetId === 0 ? 'Algorand' : `Asset #${input.assetId}`),
+        symbol:
+          input.unitName ||
+          input.name ||
+          (upgrade ? existing.symbol : undefined) ||
+          (input.assetId === 0 ? 'ALGO' : code),
         code,
         decimals: input.decimals ?? (input.assetId === 0 ? 6 : 0),
+        ...(input.decimals === undefined && input.assetId !== 0 ? { decimalsUnknown: true } : {}),
         // Defaults to NOT a currency: an arbitrary newly-discovered live asset
         // shouldn't flood every "currency" (quote) dropdown - it's still fully
         // selectable as the "asset" (base) side either way. Pass isCurrency: true

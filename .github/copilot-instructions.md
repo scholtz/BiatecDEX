@@ -1347,3 +1347,27 @@ The Liquidity provider dashboard offers a "USDC ⇄ fUSDC" button to signed-in a
   against the real mainnet pool (rate, estimate, disabled submit). To check that the groups execute, simulate them on
   mainnet with `allowEmptySignatures` for any USDC / fUSDC holder (done for #106: deposit with and without opt-in,
   withdrawal, full balance).
+
+## Trade reporter outage (keep in sync with CLAUDE.md)
+
+Trading must keep working when AVMTradeReporter (`api.<network>.scan.biatec.io`, REST + SignalR) hangs, refuses
+connections, answers 5xx, or answers empty (#108). The reporter only accelerates; every view needs an on-chain path.
+
+- `src/api/axios-instance.ts` (the only client of the reporter REST API) gives every request a deadline
+  (`TRADE_API_TIMEOUT_MS` = 12 s; `fetchAssetStats` passes 30 s for its ~2 MB payload) and puts the ARC-14 token's
+  algod round trip under a 5 s deadline. A hanging reporter used to keep every page empty because no fallback ever ran.
+- `src/service/tradeApiHealth.ts`: per-origin (= per-network) circuit breaker. An outage (`isTradeApiOutage`: no
+  answer, timeout, 5xx, 429 - not a 404) opens it for 30 s; meanwhile requests fail at once with
+  `TradeApiUnavailableError` (never counted as a new failure); afterwards one probe request decides. Callers must
+  treat any throw as "fall back", not only `isTradeApiConfigured() === false`.
+- Fallbacks never register an asset with guessed decimals: `scripts/algo/algodAssetParams.ts`
+  (`fetchAlgodAssetParams`, bounded concurrency, unknown params left out) supplies name/unit/decimals in
+  `usePoolPairs` (on-chain path registers unknown pooled assets so the pair dropdown is complete), `AllAssetsView`'s
+  on-chain aggregation and `TraderDashboard`. `AssetsService.ensureCustomAssets` marks an entry created without
+  decimals `decimalsUnknown` and replaces it once a source knows them.
+- `AllAssetsView` on-chain fallback runs pool `status()` calls 8 at a time (`scripts/common/mapWithConcurrency.ts`)
+  and lists rows whose USD TVL is unknown when their pools hold liquidity (`isExploreAssetVisible`; TVL shows `—`).
+- `AssetInfo.vue`'s pair header resolves the current pair from the top-level route codes (rule 8), not from
+  `store.state.pair.asset` - otherwise it showed the store's initial EUR/USD until the pair list loaded.
+- Regression: `playwright/trade-reporter-down.spec.ts` (hang / refused / 503 / empty; trade page depth + header,
+  liquidity pools, Explore rows, signed-in order reaching the ARC-76 prompt).

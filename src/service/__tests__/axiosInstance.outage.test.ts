@@ -1,0 +1,99 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from 'axios'
+
+const getAuthToken = vi.fn<() => Promise<string>>()
+vi.mock('@/service/authService', () => ({ getAuthToken: () => getAuthToken() }))
+
+import { axiosInstance, TRADE_API_TIMEOUT_MS } from '@/api/axios-instance'
+import { tradeApiBreaker, TradeApiUnavailableError } from '@/service/tradeApiHealth'
+
+let host = 0
+const freshBase = () => `https://reporter-${++host}.example`
+
+const ok = (config: InternalAxiosRequestConfig) =>
+  Promise.resolve({ data: [1], status: 200, statusText: 'OK', headers: {}, config })
+
+beforeEach(() => {
+  getAuthToken.mockReset()
+  getAuthToken.mockResolvedValue('SigTx token')
+})
+
+describe('axiosInstance (trade reporter client)', () => {
+  it('gives every request a timeout so a hanging reporter cannot block the page', async () => {
+    const adapter = vi.fn(ok)
+    await axiosInstance({ url: `${freshBase()}/api/pool`, adapter })
+    expect(TRADE_API_TIMEOUT_MS).toBeGreaterThan(0)
+    expect(TRADE_API_TIMEOUT_MS).toBeLessThanOrEqual(15_000)
+    expect(adapter.mock.calls[0]![0].timeout).toBe(TRADE_API_TIMEOUT_MS)
+  })
+
+  it('keeps an explicit per-request timeout', async () => {
+    const adapter = vi.fn(ok)
+    await axiosInstance({ url: `${freshBase()}/api/asset-stat`, adapter, timeout: 30_000 })
+    expect(adapter.mock.calls[0]![0].timeout).toBe(30_000)
+  })
+
+  it('fails fast without a network call once the reporter has failed', async () => {
+    const base = freshBase()
+    // Like the real XHR adapter, the error carries the request config.
+    const failing = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
+    )
+    await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
+    const second = vi.fn(ok)
+    await expect(
+      axiosInstance({ url: `${base}/api/asset`, adapter: second })
+    ).rejects.toBeInstanceOf(TradeApiUnavailableError)
+    expect(second).not.toHaveBeenCalled()
+    // the fast-fail itself must not keep the breaker open longer
+    expect(tradeApiBreaker.isOpen(new URL(base).origin)).toBe(true)
+  })
+
+  it('treats a 5xx answer as an outage too', async () => {
+    const base = freshBase()
+    const failing = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(
+        new AxiosError('bad gateway', 'ERR_BAD_RESPONSE', config, undefined, {
+          status: 502,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: null
+        })
+      )
+    )
+    await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
+    expect(tradeApiBreaker.isOpen(new URL(base).origin)).toBe(true)
+  })
+
+  it('does not open the breaker on a 404', async () => {
+    const base = freshBase()
+    const notFound = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(
+        new AxiosError('nf', 'ERR_BAD_REQUEST', config, undefined, {
+          status: 404,
+          statusText: '',
+          headers: {},
+          config: { headers: new AxiosHeaders() },
+          data: null
+        })
+      )
+    )
+    await expect(axiosInstance({ url: `${base}/api/x`, adapter: notFound })).rejects.toThrow()
+    expect(tradeApiBreaker.isOpen(new URL(base).origin)).toBe(false)
+  })
+
+  it('does not wait forever for the ARC-14 token (algod hanging)', async () => {
+    vi.useFakeTimers()
+    try {
+      getAuthToken.mockReturnValue(new Promise<string>(() => {}))
+      const adapter = vi.fn(ok)
+      const request = axiosInstance({ url: `${freshBase()}/api/pool`, adapter })
+      await vi.advanceTimersByTimeAsync(10_000)
+      await request
+      expect(adapter).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

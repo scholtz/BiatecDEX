@@ -177,6 +177,31 @@ describe('AssetsService.ensureCustomAssets (batched registration)', () => {
     expect(second.name).toBe('Once')
   })
 
+  // Regression (#108): the on-chain fallbacks used to register assets while the trade
+  // reporter was down, without decimals - they were stored as 0 decimals, persisted, and
+  // never corrected, so amounts of a 6-decimal asset were off by 10^6 even after the
+  // reporter recovered.
+  it('corrects an entry registered without decimals once real decimals are known', () => {
+    const [guess] = AssetsService.ensureCustomAssets([{ assetId: 900060, network }])
+    expect(guess.decimals).toBe(0)
+    const [fixed] = AssetsService.ensureCustomAssets([
+      { assetId: 900060, network, name: 'Real', unitName: 'REAL', decimals: 6 }
+    ])
+    expect(fixed.decimals).toBe(6)
+    expect(fixed.name).toBe('Real')
+    expect(fixed.symbol).toBe('REAL')
+    expect(AssetsService.getAssetById(900060, network)?.decimals).toBe(6)
+  })
+
+  it('never overwrites an entry whose decimals were known', () => {
+    AssetsService.ensureCustomAssets([{ assetId: 900061, network, name: 'Known', decimals: 2 }])
+    const [again] = AssetsService.ensureCustomAssets([
+      { assetId: 900061, network, name: 'Other', decimals: 8 }
+    ])
+    expect(again.decimals).toBe(2)
+    expect(again.name).toBe('Known')
+  })
+
   it('registers the same asset id only once within a single batch', () => {
     const results = AssetsService.ensureCustomAssets([
       { assetId: 900020, network, name: 'Dup' },

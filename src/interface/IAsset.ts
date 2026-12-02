@@ -10,4 +10,7 @@ export interface IAsset {
   quotes: number[]
   network: string
   precision: number
+  /** Set on a live-registered asset whose decimals were not known (stored as 0); the
+   *  next registration that knows them replaces the entry (AssetsService.ensureCustomAssets). */
+  decimalsUnknown?: boolean
 }

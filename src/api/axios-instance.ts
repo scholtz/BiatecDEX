@@ -1,27 +1,86 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import { getAuthToken } from '../service/authService'
+import {
+  isTradeApiOutage,
+  tradeApiBreaker,
+  TradeApiUnavailableError
+} from '../service/tradeApiHealth'
 
-// A shared axios instance used by the generated client.
-// You can customize headers, interceptors, or baseURL here.
+/**
+ * Deadline of one trade reporter request. Without it a hanging reporter kept every
+ * page empty and the on-chain fallbacks never ran (#108). Callers downloading a big
+ * payload (asset-stat, ~2 MB) pass a longer `timeout` explicitly.
+ */
+export const TRADE_API_TIMEOUT_MS = 12_000
+
+/** The ARC-14 token needs an algod round trip; a hanging algod must not stall the request. */
+const AUTH_TOKEN_TIMEOUT_MS = 5_000
+
+// A shared axios instance used by the generated client and service/tradeApi.ts - i.e. only
+// for the trade reporter (AVMTradeReporter) API.
 const instance: AxiosInstance = axios.create({
-  baseURL: (import.meta as any)?.env?.VITE_API_BASE_URL || 'https://api.algorand.scan.biatec.io'
+  baseURL:
+    (import.meta as { env?: Record<string, string | undefined> })?.env?.VITE_API_BASE_URL ||
+    'https://api.algorand.scan.biatec.io',
+  timeout: TRADE_API_TIMEOUT_MS
 })
 
-// Attach ARC-0014 Authorization automatically
-instance.interceptors.request.use(async (cfg) => {
+const originOf = (config: AxiosRequestConfig): string | null => {
   try {
-    const token = await getAuthToken()
-    cfg.headers = cfg.headers ?? {}
-    // Don't override if caller explicitly set Authorization
-    if (!('Authorization' in cfg.headers)) {
-      ;(cfg.headers as any)['Authorization'] = token
-    }
+    return new URL(config.url ?? '', config.baseURL ?? undefined).origin
   } catch {
-    // ignore token failures; request proceeds unauthenticated
+    return null
+  }
+}
+
+const withDeadline = <T>(promise: Promise<T>, ms: number): Promise<T> =>
+  new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timed out')), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error) => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+
+instance.interceptors.request.use(async (cfg) => {
+  // A reporter that just failed is skipped for a cooldown, so callers reach their
+  // on-chain fallback at once instead of each waiting for its own timeout.
+  const origin = originOf(cfg)
+  if (origin && !tradeApiBreaker.tryAcquire(origin)) {
+    throw new TradeApiUnavailableError(origin)
+  }
+  // Attach ARC-0014 Authorization automatically, unless the caller set one.
+  if (!cfg.headers.has('Authorization')) {
+    try {
+      cfg.headers.set('Authorization', await withDeadline(getAuthToken(), AUTH_TOKEN_TIMEOUT_MS))
+    } catch {
+      // ignore token failures; request proceeds unauthenticated
+    }
   }
   return cfg
 })
 
+instance.interceptors.response.use(
+  (response) => {
+    const origin = originOf(response.config)
+    if (origin) tradeApiBreaker.recordSuccess(origin)
+    return response
+  },
+  (error: unknown) => {
+    if (isTradeApiOutage(error) && axios.isAxiosError(error) && error.config) {
+      const origin = originOf(error.config)
+      if (origin) tradeApiBreaker.recordFailure(origin)
+    }
+    return Promise.reject(error)
+  }
+)
+
 export const axiosInstance = <R = unknown>(config: AxiosRequestConfig) => {
-  return instance.request<R>(config as AxiosRequestConfig)
+  return instance.request<R>(config)
 }

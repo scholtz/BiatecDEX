@@ -1,0 +1,82 @@
+import { isAxiosError } from 'axios'
+
+// ---------------------------------------------------------------------------
+// Trade reporter (AVMTradeReporter) outage handling.
+//
+// The reporter only accelerates the DEX (asset metadata, stats, pool index, trade
+// history). Every view has an on-chain path, but a fallback only runs once the
+// reporter call has FAILED - a hanging reporter used to keep every page empty
+// forever (#108). So: every request has a deadline (axios-instance.ts), and once
+// the reporter of a network failed, further requests to it fail immediately for a
+// cooldown instead of each waiting for its own timeout. After the cooldown one
+// probe request goes through; its outcome closes or re-opens the breaker.
+// ---------------------------------------------------------------------------
+
+/** Thrown instead of sending a request while the reporter is known to be down. */
+export class TradeApiUnavailableError extends Error {
+  constructor(public readonly origin: string) {
+    super(`Trade reporter ${origin} is temporarily unavailable`)
+    this.name = 'TradeApiUnavailableError'
+  }
+}
+
+/**
+ * True when an error means the reporter is unreachable or unhealthy (no answer,
+ * timeout, 5xx, 429) - not for a normal client error such as a 404, and never for
+ * the breaker's own fast-fail (counting that would extend the cooldown forever).
+ */
+export const isTradeApiOutage = (error: unknown): boolean => {
+  if (error instanceof TradeApiUnavailableError) return false
+  if (!isAxiosError(error)) return false
+  const status = error.response?.status
+  if (status === undefined) return true
+  return status >= 500 || status === 429
+}
+
+export interface TradeApiBreaker {
+  /** Whether a request to `key` may be sent now (claims the probe slot when half-open). */
+  tryAcquire(key: string): boolean
+  recordSuccess(key: string): void
+  recordFailure(key: string): void
+  /** Whether `key` is currently considered down (cooldown running or awaiting a probe). */
+  isOpen(key: string): boolean
+}
+
+interface BreakerEntry {
+  openUntil: number
+  probeStartedAt: number | null
+}
+
+export const createTradeApiBreaker = (
+  options: { cooldownMs?: number; now?: () => number } = {}
+): TradeApiBreaker => {
+  const cooldownMs = options.cooldownMs ?? 30_000
+  const now = options.now ?? (() => Date.now())
+  const entries = new Map<string, BreakerEntry>()
+
+  return {
+    tryAcquire(key) {
+      const entry = entries.get(key)
+      if (!entry) return true
+      const t = now()
+      if (t < entry.openUntil) return false
+      // Half-open: one probe at a time. A probe that never reported back (should not
+      // happen - every request has a timeout) frees the slot after another cooldown.
+      if (entry.probeStartedAt !== null && t - entry.probeStartedAt < cooldownMs) return false
+      entry.probeStartedAt = t
+      return true
+    },
+    recordSuccess(key) {
+      entries.delete(key)
+    },
+    recordFailure(key) {
+      entries.set(key, { openUntil: now() + cooldownMs, probeStartedAt: null })
+    },
+    isOpen(key) {
+      return entries.has(key)
+    }
+  }
+}
+
+/** The app-wide breaker, keyed by the reporter's origin (one per network). */
+export const tradeApiBreaker = createTradeApiBreaker()

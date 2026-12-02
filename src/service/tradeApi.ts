@@ -162,6 +162,8 @@ export const mapBiatecPoolToFullConfig = (p: Pool): FullConfig | null => {
 // without this they fire two near-identical GETs back to back for the same data.
 const assetStatsInFlight = new Map<string, Promise<AssetStat[]>>()
 
+const ASSET_STAT_TIMEOUT_MS = 30_000
+
 export const fetchAssetStats = async (
   env: string,
   params: AssetStatQuery = {}
@@ -177,7 +179,9 @@ export const fetchAssetStats = async (
     const res = await axiosInstance<AssetStat[]>({
       url: `${base}/api/asset-stat`,
       method: 'GET',
-      params
+      params,
+      // ~2 MB unfiltered: a slow connection must not be mistaken for an outage.
+      timeout: ASSET_STAT_TIMEOUT_MS
     })
     return res?.data ?? []
   })()

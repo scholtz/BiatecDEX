@@ -1,0 +1,106 @@
+import { describe, it, expect } from 'vitest'
+import { AxiosError, AxiosHeaders } from 'axios'
+import {
+  createTradeApiBreaker,
+  isTradeApiOutage,
+  TradeApiUnavailableError
+} from '@/service/tradeApiHealth'
+
+const httpError = (status: number) =>
+  new AxiosError('fail', 'ERR_BAD_RESPONSE', undefined, undefined, {
+    status,
+    statusText: '',
+    headers: {},
+    config: { headers: new AxiosHeaders() },
+    data: null
+  })
+
+describe('isTradeApiOutage', () => {
+  it('treats network errors, timeouts, 5xx and 429 as an outage', () => {
+    expect(isTradeApiOutage(new AxiosError('Network Error', 'ERR_NETWORK'))).toBe(true)
+    expect(isTradeApiOutage(new AxiosError('timeout', 'ECONNABORTED'))).toBe(true)
+    expect(isTradeApiOutage(new AxiosError('timeout', 'ETIMEDOUT'))).toBe(true)
+    expect(isTradeApiOutage(httpError(502))).toBe(true)
+    expect(isTradeApiOutage(httpError(503))).toBe(true)
+    expect(isTradeApiOutage(httpError(429))).toBe(true)
+  })
+
+  it('does not treat a normal client error as an outage', () => {
+    expect(isTradeApiOutage(httpError(404))).toBe(false)
+    expect(isTradeApiOutage(httpError(400))).toBe(false)
+    expect(isTradeApiOutage(new Error('boom'))).toBe(false)
+    expect(isTradeApiOutage(undefined)).toBe(false)
+  })
+
+  it('never counts its own fast-fail as a new outage (would extend the cooldown forever)', () => {
+    expect(isTradeApiOutage(new TradeApiUnavailableError('https://x'))).toBe(false)
+  })
+})
+
+describe('createTradeApiBreaker', () => {
+  const setup = (cooldownMs = 30_000) => {
+    let now = 1_000_000
+    const breaker = createTradeApiBreaker({ cooldownMs, now: () => now })
+    return { breaker, advance: (ms: number) => (now += ms) }
+  }
+
+  it('lets requests through while the reporter is healthy', () => {
+    const { breaker } = setup()
+    expect(breaker.tryAcquire('a')).toBe(true)
+    expect(breaker.tryAcquire('a')).toBe(true)
+    expect(breaker.isOpen('a')).toBe(false)
+  })
+
+  it('opens after a failure and fails fast during the cooldown, per key', () => {
+    const { breaker, advance } = setup()
+    breaker.recordFailure('a')
+    expect(breaker.isOpen('a')).toBe(true)
+    expect(breaker.tryAcquire('a')).toBe(false)
+    advance(29_999)
+    expect(breaker.tryAcquire('a')).toBe(false)
+    // another network is unaffected
+    expect(breaker.tryAcquire('b')).toBe(true)
+  })
+
+  it('lets exactly one probe through after the cooldown', () => {
+    const { breaker, advance } = setup()
+    breaker.recordFailure('a')
+    advance(30_000)
+    expect(breaker.tryAcquire('a')).toBe(true)
+    expect(breaker.tryAcquire('a')).toBe(false)
+  })
+
+  it('closes when the probe succeeds', () => {
+    const { breaker, advance } = setup()
+    breaker.recordFailure('a')
+    advance(30_000)
+    expect(breaker.tryAcquire('a')).toBe(true)
+    breaker.recordSuccess('a')
+    expect(breaker.isOpen('a')).toBe(false)
+    expect(breaker.tryAcquire('a')).toBe(true)
+    expect(breaker.tryAcquire('a')).toBe(true)
+  })
+
+  it('re-opens for another cooldown when the probe fails', () => {
+    const { breaker, advance } = setup()
+    breaker.recordFailure('a')
+    advance(30_000)
+    expect(breaker.tryAcquire('a')).toBe(true)
+    breaker.recordFailure('a')
+    expect(breaker.tryAcquire('a')).toBe(false)
+    advance(29_999)
+    expect(breaker.tryAcquire('a')).toBe(false)
+    advance(1)
+    expect(breaker.tryAcquire('a')).toBe(true)
+  })
+
+  it('does not get stuck when a probe never reports back', () => {
+    const { breaker, advance } = setup()
+    breaker.recordFailure('a')
+    advance(30_000)
+    expect(breaker.tryAcquire('a')).toBe(true)
+    // the probe vanished (no success/failure recorded): a new probe is allowed later
+    advance(30_000)
+    expect(breaker.tryAcquire('a')).toBe(true)
+  })
+})

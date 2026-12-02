@@ -17,6 +17,7 @@ import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
 import { AssetsService } from '@/service/AssetsService'
+import { fetchAlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { useLiveAssetCatalog } from '@/composables/useLiveAssetCatalog'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { mergeHeldAndPooledOptions } from '@/scripts/asset/mergeHeldAndPooledOptions'
@@ -315,29 +316,7 @@ const loadAccountAssets = async (showLoading = true) => {
     // Include ALGO (0) as well for valuation so portfolio total reflects it
     const idsForValuation = Array.from(new Set(nextAssets.map((asset) => asset.assetId)))
 
-    // When the trade API is not available for this network, enrich asset
-    // metadata (decimals, name, unit) directly from algod so balances render
-    // correctly. ALGO (0) is always 6 decimals and needs no lookup.
-    if (!isTradeApiConfigured(store.state.env)) {
-      await Promise.allSettled(
-        nextAssets.map(async (row) => {
-          if (row.assetId === 0) return
-          if (assetCatalogById.value.get(row.assetId)) return
-          try {
-            const info = (await algod.getAssetByID(row.assetId).do()) as {
-              params?: { name?: string; unitName?: string; decimals?: number | bigint }
-            }
-            const p = info?.params
-            if (p?.decimals !== undefined) row.decimals = Number(p.decimals)
-            if (p?.name) row.name = p.name
-            if (p?.unitName) row.symbol = p.unitName
-          } catch (e) {
-            console.warn('algod asset lookup failed', row.assetId, e)
-          }
-        })
-      )
-    }
-
+    const describedByValuation = new Set<number>()
     if (idsForValuation.length > 0) {
       try {
         const valuations = await fetchValuations(idsForValuation)
@@ -358,14 +337,41 @@ const loadAccountAssets = async (showLoading = true) => {
           // ALGO is always 6 decimals — never let valuation metadata change it.
           if (row.assetId !== 0 && typeof valuation.params?.decimals === 'number') {
             row.decimals = valuation.params.decimals
+            describedByValuation.add(row.assetId)
           }
           if (typeof valuation.priceUSD === 'number') {
             row.usdPrice = valuation.priceUSD
           }
         })
       } catch (valuationError) {
-        state.error =
-          valuationError instanceof Error ? valuationError.message : String(valuationError)
+        // Trade reporter down (#108): balances stay correct (algod below), only the USD
+        // values are missing - not an error that should replace the portfolio.
+        console.warn('Trader dashboard: USD valuations unavailable', valuationError)
+      }
+    }
+
+    // Decimals/name/unit of assets neither the catalog nor the reporter described
+    // (reporter not configured, or down) come from algod; account holdings carry no
+    // decimals, and a 0 default shows a 6-decimal balance 10^6 times too large.
+    // ALGO (0) is always 6 decimals and needs no lookup.
+    const needParams = nextAssets.filter(
+      (row) =>
+        row.assetId !== 0 &&
+        !assetCatalogById.value.get(row.assetId) &&
+        !describedByValuation.has(row.assetId)
+    )
+    if (needParams.length > 0) {
+      const params = await fetchAlgodAssetParams(
+        algod,
+        needParams.map((row) => row.assetId)
+      )
+      if (requestId !== loadToken.value) return
+      for (const row of needParams) {
+        const p = params.get(row.assetId)
+        if (!p) continue
+        row.decimals = p.decimals
+        if (p.name) row.name = p.name
+        if (p.unitName) row.symbol = p.unitName
       }
     }
 
