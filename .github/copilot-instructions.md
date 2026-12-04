@@ -1183,10 +1183,11 @@ wiring instead of re-reading the whole file:
   `state.minPriceTrade`/`maxPriceTrade` directly to the requested values, then separately
   snaps `state.prices` (the slider's bucket-index pair) to the closest existing
   `state.distribution.min[]`/`max[]` entries.
-- A pinned bound is exact: `snapMinPriceToGrid`/`snapMaxPriceToGrid` return early while
-  `activeRouteRange` pins that bound. An off-grid pin (0.02-0.022 on wide ticks) otherwise
-  ping-ponged with the snap for ever - a frozen tab (#110,
-  `playwright/add-liquidity-offgrid-pin.spec.ts`).
+- Snap and pin must agree (#110, `playwright/add-liquidity-offgrid-pin.spec.ts`): in the
+  'single' / 'wall' shapes a pinned bound is exact and `snapMin/MaxPriceToGrid` leave it
+  alone; in the bin shapes the pin moves onto the grid bin with the snap (the funded bins).
+  An off-grid pin (0.02-0.022 on wide ticks) otherwise ping-ponged with the snap for ever -
+  a frozen tab.
 - A `fetchData()` re-run for the same pair keeps a manual mid price and a price editor the
   USER opened (`midPriceSource === 'manual' || (userEditingMidPrice && showPriceForm)` with
   the same pair key; `userEditingMidPrice` is set only by "Change price" and cleared when the

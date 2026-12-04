@@ -1458,18 +1458,26 @@ const findNearestGridIndex = (
 // Snap a typed low price onto the nearest tick boundary. Values outside the grid
 // clamp to the first/last tick (so the edges behave), and low is kept <= high.
 // Assignments are guarded by `!==` so this converges without a feedback loop.
-// A pinned bound (activeRouteRange: route query or the depth chart's range) is exact and
-// re-asserted on every change, so the snap must not move it: an off-grid pin (e.g. a range
-// picked on narrow ticks while the grid is wide) made the snap and the pin overwrite each
-// other forever - a frozen tab (#110, anti-freeze rule 3). A user edit releases the pin first.
+// A pinned bound (activeRouteRange: route query or the depth chart's range) is re-asserted on
+// every change, so the snap and the pin must agree, or an off-grid pin (e.g. a range picked on
+// narrow ticks while the grid is wide) and the snap overwrite each other for ever - a frozen
+// tab (#110, anti-freeze rule 3):
+// - 'single' / 'wall' fund exactly the pinned bounds: the snap leaves them alone;
+// - the bin shapes fund the grid bins the slider selects: the pin moves onto them with the
+//   snap, so the range shown and checked is the range funded.
+// A user edit releases the pin first.
+const pinFundsExactBounds = () => state.shape === 'single' || state.shape === 'wall'
 const snapMinPriceToGrid = () => {
-  if (typeof activeRouteRange?.low === 'number') return
+  const pinned = typeof activeRouteRange?.low === 'number'
+  if (pinned && pinFundsExactBounds()) return
   const dist = state.distribution
   if (!dist || !dist.min || dist.min.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.min, state.minPriceTrade)
   if (idx === null) return
   if (idx > state.prices[1]) idx = state.prices[1]
   const snapped = dist.min[idx].toNumber()
+  // The pin moves first, so its re-assertion already expects the snapped value.
+  if (pinned && activeRouteRange) activeRouteRange.low = snapped
   if (state.prices[0] !== idx) state.prices[0] = idx
   if (state.minPriceTrade !== snapped) state.minPriceTrade = snapped
 }
@@ -1477,13 +1485,15 @@ const snapMinPriceToGrid = () => {
 // Snap a typed high price onto the nearest tick boundary, clamping at the edges
 // and keeping high >= low.
 const snapMaxPriceToGrid = () => {
-  if (typeof activeRouteRange?.high === 'number') return
+  const pinned = typeof activeRouteRange?.high === 'number'
+  if (pinned && pinFundsExactBounds()) return
   const dist = state.distribution
   if (!dist || !dist.max || dist.max.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.max, state.maxPriceTrade)
   if (idx === null) return
   if (idx < state.prices[0]) idx = state.prices[0]
   const snapped = dist.max[idx].toNumber()
+  if (pinned && activeRouteRange) activeRouteRange.high = snapped
   if (state.prices[1] !== idx) state.prices[1] = idx
   if (state.maxPriceTrade !== snapped) state.maxPriceTrade = snapped
 }
@@ -4459,7 +4469,8 @@ watch(
       range.min < windowLow ||
       range.max > windowHigh
     ) {
-      if (!(state.midPrice > 0) || state.showPriceForm) {
+      // (not over a price editor the user opened)
+      if (!(state.midPrice > 0) || (state.showPriceForm && !userEditingMidPrice)) {
         // No trustworthy mid price yet: the chart's pools-derived reference price is
         // the best available anchor, else the selection's geometric middle.
         state.midPrice = store.state.liquidityReferencePrice ?? Math.sqrt(range.min * range.max)

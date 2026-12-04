@@ -6,21 +6,26 @@ import { proxyTradeApi } from './helpers/tradeApiProxy'
  * Freeze regression (#110, anti-freeze rule 3): a pinned range that is not on the current
  * tick grid - here 0.02-0.022 (narrow-tick boundaries) while the grid is wide - made the
  * max-price watcher snap 0.022 to the wide boundary 0.05 and the pin re-assert 0.022, for
- * ever: the tab hung (page.evaluate never returned). The pin is exact by design, so the snap
- * must yield to it.
+ * ever: the tab hung (page.evaluate never returned). In the bin shapes the pin now moves onto
+ * the grid with the snap, so the range shown and checked is the range funded.
  */
 
 declare global {
   interface Window {
     Cypress?: object
     __ADD_LIQUIDITY_DEBUG?: {
-      state: { minPriceTrade: number; maxPriceTrade: number }
+      state: {
+        minPriceTrade: number
+        maxPriceTrade: number
+        prices: number[]
+        distribution: { min: { toNumber(): number }[]; max: { toNumber(): number }[] } | null
+      }
       store: { state: { liquidityPriceRange: { min: number; max: number } | null } }
     }
   }
 }
 
-test('an off-grid pinned range on wide ticks keeps the tab responsive and exact', async ({
+test('an off-grid pinned range on wide ticks keeps the tab responsive and lands on the bins', async ({
   page
 }) => {
   test.setTimeout(180_000)
@@ -51,11 +56,21 @@ test('an off-grid pinned range on wide ticks keeps the tab responsive and exact'
   const answer = await Promise.race([
     page.evaluate(() => {
       const s = window.__ADD_LIQUIDITY_DEBUG!.state
-      return { min: s.minPriceTrade, max: s.maxPriceTrade }
+      const d = s.distribution
+      return {
+        min: s.minPriceTrade,
+        max: s.maxPriceTrade,
+        fundedMin: d?.min[s.prices[0]!]?.toNumber(),
+        fundedMax: d?.max[s.prices[1]!]?.toNumber()
+      }
     }),
     new Promise<'hung'>((resolve) => setTimeout(() => resolve('hung'), 10_000))
   ])
   expect(answer, 'the tab froze').not.toBe('hung')
-  // The pin wins: exactly the published bounds, not snapped to the wide grid.
-  expect(answer).toEqual({ min: 0.02, max: 0.022 })
+  if (answer === 'hung') return
+  // The bin shape funds whole wide bins: the inputs show exactly the funded range (0.022 is
+  // not a wide boundary), never one range while another would be funded.
+  expect(answer.min).toBe(answer.fundedMin)
+  expect(answer.max).toBe(answer.fundedMax)
+  expect(answer.max).not.toBe(0.022)
 })

@@ -176,7 +176,10 @@ test.describe('add liquidity never reports success without a submission', () => 
       // Submitting this plan must be refused: an error toast, no review dialog and never a
       // success toast (the original bug: success without any submission).
       await page.locator('[data-cy="add-liquidity-submit"]').first().click()
-      await expect(page.locator('.p-toast-message-error').first()).toBeVisible({ timeout: 15_000 })
+      const refusal = page.locator('.p-toast-message-error').first()
+      await expect(refusal).toBeVisible({ timeout: 15_000 })
+      // The explanation, not just any error: nothing can be deposited with this plan.
+      await expect(refusal).toContainText(/deposit amount|below the current price/i)
       await expect(page.getByRole('dialog')).toHaveCount(0)
       await expect(page.locator('.p-toast-message-success')).toHaveCount(0)
     }

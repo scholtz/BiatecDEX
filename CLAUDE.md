@@ -120,9 +120,10 @@ When editing, re-verify with the package's `__test__/Ticks.test.ts` and, here,
 `src/scripts/clamm/__tests__/poolTvlDistribution*.test.ts`; spot-check extremes (price
 ~1000 and ~0.001) and that a window opened at a different mid price yields the same bins.
 
-A pinned price bound (`activeRouteRange`) is exact: the grid snap (`snapMin/MaxPriceToGrid`) must yield
-to it, or an off-grid pin (0.02-0.022 on wide ticks) and the snap overwrite each other for ever - a frozen
-tab (`playwright/add-liquidity-offgrid-pin.spec.ts`).
+A pinned price bound (`activeRouteRange`) and the grid snap (`snapMin/MaxPriceToGrid`) must agree: exact
+pins in the 'single'/'wall' shapes, the pin moves onto the grid bin in the bin shapes. Otherwise an off-grid
+pin (0.02-0.022 on wide ticks) and the snap overwrite each other for ever - a frozen tab
+(`playwright/add-liquidity-offgrid-pin.spec.ts`).
 
 **Before touching price-range wiring in `AddLiquidity.vue`** (route query, the pool liquidity depth chart, or any new inbound sync), read copilot-instructions.md's "AddLiquidity.vue's route-pin state machine" and "Cross-panel sync" sections first — `pendingRouteRange`/`activeRouteRange`/`isApplyingRouteRange`/`applyRouteBoundsIfReady` are a specific, non-obvious mechanism, separate from the reactive-loop hazard above, and re-deriving it by reading the ~3400-line file is expensive. The pool liquidity depth chart (`components/LiquidityComponents/PoolsLiquidityChart.vue`, math in `scripts/clamm/poolTvlDistribution.ts`) and its store-based sync with this panel (`store.state.liquidityTickPrecision`/`liquidityPriceRange`) are documented there too.
 

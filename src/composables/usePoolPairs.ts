@@ -124,8 +124,8 @@ const registerUnknownPoolAssets = async (
   })
   if (unknown.length === 0) return
   const algod = getAlgod()
-  if (!algod) return
   try {
+    if (!algod) throw new Error('no algod client for the network (node settings)')
     // Background: a screen blocking on its own lookups goes first.
     const params = await fetchAlgodAssetParamsCached(network, algod, unknown, {
       background: true

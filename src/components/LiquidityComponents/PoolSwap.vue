@@ -113,12 +113,19 @@ watch(
       }
       // Stale once a pool load started after this call (pool switch meanwhile).
       // ...or once the signed-in account changed (sign-out clears the form meanwhile).
+      // (and once the pool's assets differ from those asked about - a pool load already in
+      // flight when this started does not bump the token)
       const loadTokenAtStart = poolLoadToken
       const accountAtStart = authStore.account
+      const [assetA, assetB] = [state.assetAId, state.assetBId]
       await loadAccountBalances(
-        state.assetAId,
-        state.assetBId,
-        () => poolLoadToken !== loadTokenAtStart || authStore.account !== accountAtStart
+        assetA,
+        assetB,
+        () =>
+          poolLoadToken !== loadTokenAtStart ||
+          authStore.account !== accountAtStart ||
+          state.assetAId !== assetA ||
+          state.assetBId !== assetB
       )
     } else {
       state.userBalanceA = 0n
