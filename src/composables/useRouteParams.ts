@@ -2,7 +2,11 @@ import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
-import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import {
+  fetchAlgodAssetParams,
+  fetchAlgodAssetParamsCached,
+  type AlgodAssetParams
+} from '@/scripts/algo/algodAssetParams'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import type { IAsset } from '@/interface/IAsset'
 import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
@@ -69,11 +73,33 @@ export function useRouteParams() {
       if (idMatch && asset && asset.network !== network) asset = undefined
       if (asset && hasKnownDecimals(asset)) return asset
 
-      // An asa-<id> slug for an asset not (yet) registered on this device, or a
-      // placeholder registered without decimals (trade reporter down, #108): fetch its
-      // params from the routed network's algod and register them, so bookmarked and
-      // shared liquidity URLs work on a fresh browser and amounts are never scaled
-      // with a guessed 0 decimals.
+      // A placeholder registered without decimals (#108) resolves the route at once - the
+      // order and deposit forms refuse it until its decimals are known - and is corrected in
+      // the background (cached lookup with back-off); the registry watcher below then pushes
+      // the corrected entry into the pair (#110: navigations used to wait up to 8 s here).
+      if (asset && asset.network === network) {
+        const placeholderId = Number(asset.assetId)
+        void fetchAlgodAssetParamsCached(network, algodForEnv(store.state), [placeholderId])
+          .then((found) => {
+            const params = found.get(placeholderId)
+            if (params) {
+              AssetsService.ensureCustomAsset({
+                assetId: placeholderId,
+                network,
+                name: params.name,
+                unitName: params.unitName,
+                decimals: params.decimals
+              })
+            }
+          })
+          .catch((e) => console.error(`Asset ${placeholderId} params lookup failed`, e))
+        return asset
+      }
+
+      // An asa-<id> slug for an asset not (yet) registered on this device: fetch its params
+      // from the routed network's algod and register them, so bookmarked and shared
+      // liquidity URLs work on a fresh browser and amounts are never scaled with a guessed
+      // 0 decimals.
       const lookupId = asset ? Number(asset.assetId) : idMatch ? Number(idMatch[1]) : null
       if (lookupId !== null) {
         let params: AlgodAssetParams | undefined

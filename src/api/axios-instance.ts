@@ -39,15 +39,26 @@ const urlOf = (config: AxiosRequestConfig): URL | null => {
 }
 const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.origin ?? null
 
+// Requests that hold the breaker's half-open probe slot: only such a request may free the
+// slot when it ends without an answer (#110) - not just any cancelled request.
+const probeRequests = new WeakSet<object>()
+
 instance.interceptors.request.use(async (cfg) => {
   // A reporter that just failed is skipped for a cooldown, so callers reach their
   // on-chain fallback at once instead of each waiting for its own timeout.
   const url = urlOf(cfg)
   const origin = url?.origin ?? null
-  if (origin && !tradeApiBreaker.tryAcquire(origin)) {
-    throw new TradeApiUnavailableError(origin)
+  if (origin) {
+    const access = tradeApiBreaker.acquire(origin)
+    if (access === 'blocked') throw new TradeApiUnavailableError(origin)
+    if (access === 'probe') probeRequests.add(cfg)
   }
-  if (cfg.timeout === TRADE_API_TIMEOUT_MS && url && SLOW_PATHS.includes(url.pathname)) {
+  // endsWith: a reporter served under a path prefix (VITE_TRADE_API_*) matches too.
+  if (
+    cfg.timeout === TRADE_API_TIMEOUT_MS &&
+    url &&
+    SLOW_PATHS.some((path) => url.pathname.endsWith(path))
+  ) {
     cfg.timeout = TRADE_API_SLOW_TIMEOUT_MS
   }
   // Attach ARC-0014 Authorization automatically, unless the caller set one.
@@ -79,8 +90,8 @@ instance.interceptors.response.use(
       // Any other HTTP answer (404, 401, ...) proves the reporter is reachable: close the
       // breaker, or a probe answered with a 4xx would keep it half-open.
       else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)
-      // Neither (e.g. cancelled): a half-open probe must not hold its slot for 50 s.
-      else if (origin) tradeApiBreaker.releaseProbe(origin)
+      // Neither (e.g. cancelled): the half-open probe must not hold its slot for 50 s.
+      else if (origin && probeRequests.has(error.config)) tradeApiBreaker.releaseProbe(origin)
     }
     return Promise.reject(error)
   }

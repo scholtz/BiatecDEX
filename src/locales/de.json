@@ -4,6 +4,7 @@
     "assetDecimalsCorrected": "Die Daten von {asset} wurden gerade aus der Blockchain geladen. Bitte prüfen Sie Preis und Beträge und versuchen Sie es erneut.",
     "accountLoadTimeout": "Der Blockchain-Knoten hat nicht rechtzeitig geantwortet. Die Salden werden in Kürze neu geladen.",
     "tradeReporterUnavailable": "der Dienst für den Handelsverlauf ist vorübergehend nicht verfügbar - der Handel selbst funktioniert wie gewohnt",
+    "pairChangedRetry": "Das Handelspaar hat sich während der Vorbereitung der Order geändert. Bitte prüfen Sie die Order und versuchen Sie es erneut.",
     "languages": {
       "en": "Englisch",
       "sk": "Slowakisch",

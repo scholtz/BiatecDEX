@@ -167,6 +167,18 @@ const executeClick = async (type: 'buy' | 'sell') => {
     ]).finally(() => {
       state.executing = false
     })
+    // An unresolved side first: otherwise the other side's correction would be reported on
+    // every click while the store pair waits for both sides (#110).
+    if (!resolvedAsset || !resolvedCurrency) {
+      toast.add({
+        severity: 'error',
+        detail: t('common.assetDecimalsUnknown', {
+          asset: (resolvedAsset ? pairCurrency : pairAsset).name
+        }),
+        life: 8000
+      })
+      return
+    }
     // A side was just corrected: the limit price and quantity were entered (and the depth
     // computed) with the wrong scale, and the pair is being re-applied - stop this click
     // so the user re-checks them.
@@ -188,16 +200,7 @@ const executeClick = async (type: 'buy' | 'sell') => {
       Number(store.state.pair.asset.assetId) !== Number(pairAsset.assetId) ||
       Number(store.state.pair.currency.assetId) !== Number(pairCurrency.assetId)
     ) {
-      return
-    }
-    if (!resolvedAsset || !resolvedCurrency) {
-      toast.add({
-        severity: 'error',
-        detail: t('common.assetDecimalsUnknown', {
-          asset: (resolvedAsset ? pairCurrency : pairAsset).name
-        }),
-        life: 8000
-      })
+      toast.add({ severity: 'info', detail: t('common.pairChangedRetry'), life: 6000 })
       return
     }
     currency.decimals = resolvedCurrency.decimals

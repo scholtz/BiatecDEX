@@ -159,7 +159,13 @@ const extractAmount = (a: RawAssetHolding): bigint => {
 // on auth state - the pool/asset data passed in here is public and may already
 // be loaded, so this never re-fetches it. Called both from loadPool() (initial
 // load / route changes) and directly on login (skipping the pool re-fetch).
-const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
+// `stale`: true once a newer pool load started - then nothing is written (#110), or the
+// previous pool's balances would land on the current pool.
+const loadAccountBalances = async (
+  assetAId: bigint,
+  assetBId: bigint,
+  stale: () => boolean = () => false
+) => {
   state.balancesLoaded = false
   if (!authStore.isAuthenticated || !authStore.account || !store.state.clientConfig) {
     state.userBalanceA = 0n
@@ -173,6 +179,7 @@ const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
       const accountInfo = await store.state.clientConfig.algorand.client.algod
         .accountInformation(authStore.account)
         .do()
+      if (stale()) return
 
       if (assetAId > 0n) {
         const holding = accountInfo.assets?.find((asset) => extractAssetId(asset) === assetAId)
@@ -188,6 +195,7 @@ const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
       }
       state.balancesLoaded = true
     } catch (err) {
+      if (stale()) return
       console.error('Error loading account balances for swap:', err)
       toast.add({
         severity: 'warn',
@@ -291,7 +299,7 @@ const loadPool = async () => {
       throw new Error(t('components.poolSwap.errorPoolAssetsNotFound'))
     }
 
-    await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB)
+    await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB, stale)
   } catch (err) {
     // A superseded run's failure must not wipe the pool the current run loaded.
     if (stale()) return

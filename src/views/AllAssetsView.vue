@@ -33,6 +33,7 @@ import {
   type AppPoolInfo
 } from 'biatec-concentrated-liquidity-amm'
 import { getDummySigner } from '@/scripts/algo/getDummySigner'
+import { isTradeApiOutage, TradeApiUnavailableError } from '@/service/tradeApiHealth'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { fetchAlgodAssetParamsCached, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { mapWithConcurrency } from '@/scripts/common/mapWithConcurrency'
@@ -408,11 +409,20 @@ const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
   if (!isTradeApiConfigured(store.state.env)) return []
   const chunkSize = 20
   const aggregated: BiatecAsset[] = []
+  // Each chunk settles on its own (#110): one failing chunk keeps the prices already
+  // fetched; the reporter known unreachable stops the rest. Only "every chunk failed" throws.
+  // `unknown`: a rejected request carries an untyped reason; it is rethrown unchanged.
+  let lastError: unknown = null
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize)
-    const data = await fetchTradeAssets(store.state.env, { ids: chunk.join(',') })
-    aggregated.push(...data)
+    try {
+      aggregated.push(...(await fetchTradeAssets(store.state.env, { ids: chunk.join(',') })))
+    } catch (e) {
+      lastError = e
+      if (e instanceof TradeApiUnavailableError || isTradeApiOutage(e)) break
+    }
   }
+  if (lastError !== null && aggregated.length === 0) throw lastError
   return aggregated
 }
 

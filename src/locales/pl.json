@@ -4,6 +4,7 @@
     "assetDecimalsCorrected": "Dane {asset} zostały właśnie pobrane z blockchaina. Sprawdź cenę i kwoty, a następnie spróbuj ponownie.",
     "accountLoadTimeout": "Węzeł blockchaina nie odpowiedział na czas. Salda zostaną wkrótce wczytane ponownie.",
     "tradeReporterUnavailable": "usługa historii transakcji jest chwilowo niedostępna - sam handel działa normalnie",
+    "pairChangedRetry": "Para handlowa zmieniła się podczas przygotowywania zlecenia. Sprawdź zlecenie i spróbuj ponownie.",
     "languages": {
       "en": "Angielski",
       "sk": "Słowacki",

@@ -39,6 +39,11 @@ export const isTradeApiOutage = (error: unknown): boolean => {
 }
 
 export interface TradeApiBreaker {
+  /**
+   * 'pass' (closed), 'probe' (half-open: this request holds the one probe slot) or
+   * 'blocked' (fail fast).
+   */
+  acquire(key: string): 'pass' | 'probe' | 'blocked'
   /** Whether a request to `key` may be sent now (claims the probe slot when half-open). */
   tryAcquire(key: string): boolean
   recordSuccess(key: string): void
@@ -93,17 +98,24 @@ export const createTradeApiBreaker = (
   const now = options.now ?? (() => Date.now())
   const entries = new Map<string, BreakerEntry>()
 
+  const acquire = (key: string): 'pass' | 'probe' | 'blocked' => {
+    const entry = entries.get(key)
+    if (!entry || !tripped(entry)) return 'pass'
+    const t = now()
+    if (t < entry.openUntil) return 'blocked'
+    // Half-open: one probe at a time. A probe that never reported back (should not
+    // happen - every request has a deadline) frees the slot after probeTimeoutMs.
+    if (entry.probeStartedAt !== null && t - entry.probeStartedAt < probeTimeoutMs) {
+      return 'blocked'
+    }
+    entry.probeStartedAt = t
+    return 'probe'
+  }
+
   return {
+    acquire,
     tryAcquire(key) {
-      const entry = entries.get(key)
-      if (!entry || !tripped(entry)) return true
-      const t = now()
-      if (t < entry.openUntil) return false
-      // Half-open: one probe at a time. A probe that never reported back (should not
-      // happen - every request has a deadline) frees the slot after probeTimeoutMs.
-      if (entry.probeStartedAt !== null && t - entry.probeStartedAt < probeTimeoutMs) return false
-      entry.probeStartedAt = t
-      return true
+      return acquire(key) !== 'blocked'
     },
     recordSuccess(key) {
       entries.delete(key)

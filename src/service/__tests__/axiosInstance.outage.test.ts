@@ -136,3 +136,23 @@ describe('axiosInstance (trade reporter client)', () => {
     }
   })
 })
+
+describe('axiosInstance probe ownership and slow paths (#110)', () => {
+  it('a reporter under a path prefix still gets the slow-endpoint deadline', async () => {
+    const adapter = vi.fn(ok)
+    await axiosInstance({ url: `${freshBase()}/reporter/api/trade`, adapter })
+    expect(adapter.mock.calls[0]![0].timeout).toBe(TRADE_API_SLOW_TIMEOUT_MS)
+  })
+
+  it('a cancelled request that is not the probe does not free the probe slot', async () => {
+    const base = freshBase()
+    const origin = new URL(base).origin
+    const release = vi.spyOn(tradeApiBreaker, 'releaseProbe')
+    const cancelled = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(new AxiosError('canceled', 'ERR_CANCELED', config))
+    )
+    await expect(axiosInstance({ url: `${base}/api/asset`, adapter: cancelled })).rejects.toThrow()
+    expect(release).not.toHaveBeenCalledWith(origin)
+    release.mockRestore()
+  })
+})

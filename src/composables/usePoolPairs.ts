@@ -95,10 +95,16 @@ const mapPoolToPairPool = (p: {
  * Register those assets from algod - with their real decimals, never a guess - in the
  * background; selectors pick them up through AssetsService.customAssetsVersion.
  */
+// Ids algod could not describe are tried again (#110) - otherwise their pairs stayed out of
+// every selector until a reload. A few times, after the lookup's own 30 s back-off.
+export const UNKNOWN_ASSET_RETRY_MS = 31_000
+export const UNKNOWN_ASSET_MAX_ATTEMPTS = 4
+
 const registerUnknownPoolAssets = async (
   network: string,
   algod: NonNullable<ReturnType<typeof getAlgodClient>>,
-  pools: PairPool[]
+  pools: PairPool[],
+  attempt = 1
 ): Promise<void> => {
   const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter((id) => {
     if (id === 0) return false
@@ -122,6 +128,13 @@ const registerUnknownPoolAssets = async (
     if (inputs.length > 0) AssetsService.ensureCustomAssets(inputs)
   } catch (error) {
     console.error('usePoolPairs: algod asset metadata lookup failed', network, error)
+  }
+  // Whatever is still unknown is retried later (the next run filters what got registered).
+  if (attempt < UNKNOWN_ASSET_MAX_ATTEMPTS) {
+    setTimeout(
+      () => void registerUnknownPoolAssets(network, algod, pools, attempt + 1),
+      UNKNOWN_ASSET_RETRY_MS
+    )
   }
 }
 
