@@ -225,27 +225,16 @@ const defaultState: IState = {
   }),
   lastRoundOffset: DEFAULT_LAST_ROUND_OFFSET
 }
-/** defaultState with its nested pair and arrays copied (never shared with live state). */
-const freshDefaults = (): IState => {
-  // `unknown` cast: Object.fromEntries loses the key/value types; the entries are exactly
-  // defaultState's own (an IState), only arrays copied.
-  const copy = Object.fromEntries(
-    Object.entries(defaultState).map(([key, value]) => [
-      key,
-      Array.isArray(value) ? [...value] : value
-    ])
-  ) as unknown as IState
-  // Plain-object defaults too (pools is filled in place per network).
-  for (const [key, value] of Object.entries(defaultState)) {
-    if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-      // `unknown` cast: a keyed write over IState's heterogeneous fields; the value is a
-      // shallow copy of the same field's default, so its type is unchanged.
-      ;(copy as unknown as Record<string, unknown>)[key] = { ...value }
-    }
-  }
-  copy.pair = { ...defaultState.pair }
-  return copy
-}
+/** defaultState with its nested pair, arrays and plain objects copied (never shared with live state). */
+const freshDefaults = (): IState => ({
+  ...defaultState,
+  pair: { ...defaultState.pair },
+  // ISide is an index signature; the defaults are arrays, copied as arrays.
+  bids: Object.assign([], defaultState.bids),
+  offers: Object.assign([], defaultState.offers),
+  // filled in place per network
+  pools: { ...defaultState.pools }
+})
 
 export const useAppStore = defineStore('app', () => {
   usePrimeVue()

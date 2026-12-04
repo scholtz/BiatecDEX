@@ -43,3 +43,6 @@ public/help-screenshots/
 
 # scratch screenshots of ad-hoc Playwright debugging
 /tmp-*.png
+
+# TypeScript incremental build cache (rewritten by every type-check)
+*.tsbuildinfo

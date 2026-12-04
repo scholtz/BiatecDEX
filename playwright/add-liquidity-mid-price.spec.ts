@@ -170,7 +170,13 @@ test.describe('add liquidity never reports success without a submission', () => 
     await expect
       .poll(() => page.evaluate(() => window.__ADD_LIQUIDITY_DEBUG?.state.depositAssetAmount))
       .toBe(0)
-    await expect(page.locator('.p-toast-message-success')).toHaveCount(0)
+    await expect(page.locator('.p-toast-message-success, .p-toast-message-info')).toHaveCount(0)
+
+    // The live deposit-allocation warning is the safety net behind this mode: the one-sided
+    // watcher forces the VOTE side back to 0 even when the state is written directly, so the
+    // warning cannot be reached from the page any more - its messages are covered by
+    // scripts/asset/__tests__/depositAllocationCheck.test.ts. Here: nothing to warn about.
+    await expect(warning).toHaveCount(0)
 
     if (creds) {
       // Submitting this plan must be refused: an error toast, no review dialog and never a
@@ -181,7 +187,7 @@ test.describe('add liquidity never reports success without a submission', () => 
       // The explanation, not just any error: nothing can be deposited with this plan.
       await expect(refusal).toContainText(/deposit amount|below the current price/i)
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page.locator('.p-toast-message-success')).toHaveCount(0)
+      await expect(page.locator('.p-toast-message-success, .p-toast-message-info')).toHaveCount(0)
     }
 
     // Correct the price below the range: the VOTE deposit is now placeable.

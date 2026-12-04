@@ -343,6 +343,17 @@ test.describe('#110 routes settle without a redirect loop', () => {
     expect(match![1]!.toLowerCase()).not.toBe(match![2]!.toLowerCase())
   })
 
+  test('a network switch from a pool swap page lands on the trading screen', async ({ page }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/swap/${MAINNET}/3136517663`, { waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    expect(page.url()).toContain(`/trade/${TESTNET}/`)
+  })
+
   test('a switch from a pair whose codes do not exist on the target network settles', async ({
     page
   }) => {

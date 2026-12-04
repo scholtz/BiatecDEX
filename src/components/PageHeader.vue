@@ -236,11 +236,12 @@ const makeMenu = () => {
                 await nextTick()
               }
               if (route.name && route.params) {
-                // A pool page names an app of the previous chain: go to the pair page of the
-                // new network instead (the pool id is another app, or none, there).
+                // A pool page names an app of the previous chain: go to the new network's pair
+                // page of the same kind instead (the pool id is another app, or none, there) -
+                // the trading screen from a pool swap, the liquidity page otherwise.
                 if (switched && route.params.ammAppId) {
                   router.replace({
-                    name: 'liquidity-with-assets',
+                    name: route.name === 'pool-swap' ? 'tradeWithAssets' : 'liquidity-with-assets',
                     params: {
                       lang: route.params.lang,
                       network: env,

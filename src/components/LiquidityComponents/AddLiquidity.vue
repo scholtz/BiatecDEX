@@ -178,6 +178,9 @@ const state = reactive({
   // True once the signed-in account's balances have been read (until then balanceAsset/balanceCurrency
   // are placeholders and must not act as a maximum).
   balancesLoaded: false,
+  // Per side: a side with unknown decimals (#108 placeholder) has no known balance (#110).
+  balanceAssetKnown: false,
+  balanceCurrencyKnown: false,
   prices: [0, 1],
   tickLow: 1,
   priceDecimalsLow: 3,
@@ -2441,6 +2444,9 @@ watch(
 )
 // The deposit inputs' maximum applies only with a signed-in account whose balances are known.
 const balancesReady = computed(() => !!authStore.account && state.balancesLoaded)
+// Per side: one side with unknown decimals must not lift the other side's maximum.
+const assetBalanceReady = computed(() => balancesReady.value && state.balanceAssetKnown)
+const currencyBalanceReady = computed(() => balancesReady.value && state.balanceCurrencyKnown)
 
 // The balances belong to one account + pair + network: as soon as any of them changes, the values
 // in state.balanceAsset/balanceCurrency are stale until the reload that this change triggers ends.
@@ -2658,13 +2664,17 @@ const doLoadBalances = async (background: boolean) => {
     // The balances just changed (a deposit, a withdrawal, a swap...): a deposit amount typed earlier
     // must never exceed what the account holds now - bring it down to the new maximum.
     if (balancesKey() === keyAtStart) {
-      // A side with unknown decimals has no known balance (0 is not a confirmed zero): the
-      // deposit max stays off until the correction reloads (#110).
-      state.balancesLoaded = !currentAsset?.decimalsUnknown && !currentCurrency?.decimalsUnknown
-      clampDepositsToBalances({
+      // A side with unknown decimals has no known balance (0 is not a confirmed zero): THAT
+      // side's deposit max stays off until the correction reloads; the other side keeps its
+      // max and clamp (#110).
+      const known = {
         asset: !!currentAsset && !currentAsset.decimalsUnknown,
         currency: !!currentCurrency && !currentCurrency.decimalsUnknown
-      })
+      }
+      state.balanceAssetKnown = known.asset
+      state.balanceCurrencyKnown = known.currency
+      state.balancesLoaded = true
+      clampDepositsToBalances(known)
     }
 
     // Initial-load "lock ratio" split: instead of defaulting both sides to their full
@@ -4657,9 +4667,11 @@ watch(
     // e.g. when the provider price fetch failed and the window was anchored on a
     // default/stale mid price. Pinning such a selection onto the stale grid clamps it
     // to the window edge (the low bound famously collapsed to the bottom tick), so
-    // instead rebuild the window around the selection and snap onto the FRESH grid.
-    // Driven as a direct user-edit (no route pin) so the pin-enforcement and
-    // grid-snap watchers cannot fight over off-grid values.
+    // instead rebuild the window around the selection and place it on the FRESH grid.
+    // The selection is pinned (pendingRouteRange / exactRouteRange) and placed by
+    // applyRouteBoundsIfReady exactly like a link's range: on the containing grid bins in
+    // the bin shapes, exact in 'single'/'wall'. The snap watchers skip pinned bounds, so
+    // they never fight the placement (an off-grid pin vs snap loop froze tabs, rule 3).
     const currentDist = state.distribution
     const windowLow = currentDist?.min?.length ? currentDist.min[0].toNumber() : undefined
     const windowHigh = currentDist?.max?.length
@@ -5180,7 +5192,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositAssetAmount"
                   v-model="state.depositAssetAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceAsset : undefined"
+                  :max="assetBalanceReady ? state.balanceAsset : undefined"
                   :max-fraction-digits="store.state.pair.asset.decimals"
                   :step="1"
                   show-buttons
@@ -5219,7 +5231,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositCurrencyAmount"
                   v-model="state.depositCurrencyAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceCurrency : undefined"
+                  :max="currencyBalanceReady ? state.balanceCurrency : undefined"
                   :step="1"
                   :max-fraction-digits="store.state.pair.currency.decimals"
                   show-buttons
@@ -5333,7 +5345,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositAssetAmount"
                   v-model="state.depositAssetAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceAsset : undefined"
+                  :max="assetBalanceReady ? state.balanceAsset : undefined"
                   :max-fraction-digits="store.state.pair.asset.decimals"
                   :step="1"
                   show-buttons
@@ -5372,7 +5384,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositCurrencyAmount"
                   v-model="state.depositCurrencyAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceCurrency : undefined"
+                  :max="currencyBalanceReady ? state.balanceCurrency : undefined"
                   :step="1"
                   :max-fraction-digits="store.state.pair.currency.decimals"
                   show-buttons
