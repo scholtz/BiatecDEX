@@ -70,6 +70,16 @@ describe('AssetsService.getAsset case-insensitive lookup', () => {
     expect(AssetsService.getAsset('usdc', 'testnet-v1.0')?.assetId).toBe(10458941)
   })
 
+  it('an alias ranks like the asset it names (USDC is mainnet USD)', () => {
+    for (const [a, b] of [
+      ['asa971384592', 'USDC'],
+      ['USDC', 'asa971384592']
+    ]) {
+      const pair = AssetsService.selectPrimaryAsset(a!, b!, 'mainnet-v1.0')
+      expect(pair.currency?.assetId).toBe(31566704)
+    }
+  })
+
   it('keeps the legacy any-network lookup when no network is given', () => {
     expect(AssetsService.getAsset('VOTE')?.name).toBe('VoteCoin')
   })

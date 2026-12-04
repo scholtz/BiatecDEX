@@ -1187,8 +1187,11 @@ wiring instead of re-reading the whole file:
   `activeRouteRange` pins that bound. An off-grid pin (0.02-0.022 on wide ticks) otherwise
   ping-ponged with the snap for ever - a frozen tab (#110,
   `playwright/add-liquidity-offgrid-pin.spec.ts`).
-- A `fetchData()` re-run for the same pair keeps a manual mid price and an open price
-  editor (`midPriceSource === 'manual' || showPriceForm` with the same pair key).
+- A `fetchData()` re-run for the same pair keeps a manual mid price and a price editor the
+  USER opened (`midPriceSource === 'manual' || (userEditingMidPrice && showPriceForm)` with
+  the same pair key; `userEditingMidPrice` is set only by "Change price" and cleared when the
+  editor closes). A forced re-resolve (`resolvePriceDespiteEditor`, after a decimals
+  placeholder was corrected) bypasses the editor case and closes the editor.
 - `releaseRoutePriceRange()` (wired to slider/InputNumber `@change`/`@input`) is the
   user-edit escape hatch: clears the pin and the `low`/`high` route query the moment the
   user takes over, so the pin can't fight their drag. Don't add a new inbound sync

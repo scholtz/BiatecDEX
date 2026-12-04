@@ -1591,6 +1591,14 @@ let resolvePriceDespiteEditor = false
 // True only while the user has the price editor open via "Change price" (showPriceForm also
 // opens when no source has a price, which is not the user editing).
 let userEditingMidPrice = false
+// ...and only while it is open: whatever closes the editor (apply, cancel, an adopted
+// price) ends the user's edit. Writes a plain variable - no reactive loop.
+watch(
+  () => state.showPriceForm,
+  (open) => {
+    if (!open) userEditingMidPrice = false
+  }
+)
 const fetchData = async () => {
   // Kept until the latest run completes (cleared in the finally below): a superseded forced
   // run must not lose the request.

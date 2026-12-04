@@ -233,7 +233,6 @@ const loadNetwork = (
             tvlUsd: 0
           }))
           onChainSucceeded = true
-          void registerUnknownPoolAssets(network, getAlgod, pairPools)
         }
       } catch (error) {
         console.error('usePoolPairs: on-chain pool fallback failed', network, error)
@@ -246,6 +245,9 @@ const loadNetwork = (
     // already started and even finished by now — discard this stale result
     // entirely rather than let it clobber the fresher one.
     if (state.generation !== generation) return
+    // Only the current run registers (and retries): a superseded run's older pool list
+    // must not take over the retry chain of the newer one.
+    if (onChainSucceeded) void registerUnknownPoolAssets(network, getAlgod, pairPools)
     state.graph = buildPairGraph(pairPools)
     // Neither source could be consulted successfully (reporter unconfigured/
     // threw/empty AND the on-chain fallback threw or had nothing to fetch

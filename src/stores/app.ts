@@ -479,7 +479,8 @@ export const useAppStore = defineStore('app', () => {
         (n) => n.network == chain && n.code == assetCode
       )[0]
       if (asset) {
-        state.pair.asset = asset
+        // Through setPairIfChanged (anti-freeze rule 2), not an in-place swap watchers miss.
+        setPairIfChanged(state, { ...state.pair, asset })
         state.assetCode = asset.code
         state.assetName = asset.name
         assetFound = true
@@ -494,7 +495,7 @@ export const useAppStore = defineStore('app', () => {
         (n) => n.network == chain && n.code == currencyCode
       )[0]
       if (currency) {
-        state.pair.currency = currency
+        setPairIfChanged(state, { ...state.pair, currency })
         state.currencyCode = currency.code
         state.currencyName = currency.name
         state.currencySymbol = currency.symbol

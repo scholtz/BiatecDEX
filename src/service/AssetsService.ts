@@ -551,14 +551,17 @@ export const AssetsService = {
       return 7
     }
 
-    const rank1 = currencyRank(asset1Code, asset1)
-    const rank2 = currencyRank(asset2Code, asset2)
+    // Ranked by the RESOLVED asset's own code: an alias ('USDC' for mainnet USD, #110) must
+    // rank like the asset it names, or the order would depend on which code a link used.
+    const key1 = asset1?.code.toLowerCase() ?? asset1Code
+    const key2 = asset2?.code.toLowerCase() ?? asset2Code
+    const rank1 = currencyRank(key1, asset1)
+    const rank2 = currencyRank(key2, asset2)
 
     // Equal ranks tie-break alphabetically so the asset/currency split is the
     // SAME regardless of argument order — call sites pass the pair in both
     // orders and must all agree on which side is the quote currency.
-    const firstIsCurrency =
-      rank1 !== rank2 ? rank1 < rank2 : asset1Code !== asset2Code && asset1Code < asset2Code
+    const firstIsCurrency = rank1 !== rank2 ? rank1 < rank2 : key1 !== key2 && key1 < key2
 
     if (firstIsCurrency) {
       // asset1 is the quote currency → swap so it ends up second.
