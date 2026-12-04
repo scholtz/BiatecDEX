@@ -206,3 +206,32 @@ test('a pool link with off-grid bounds opens in single on the exact pool range',
     )
     .toBe('single:0.14:0.16')
 })
+
+// Review (#110): a range inside one grid bin is placed on THAT bin (low rounds down, high
+// rounds up) - rounding each bound to its nearest boundary added a bin it never touches.
+test('a range inside one bin is placed on exactly that bin', async ({ page }) => {
+  test.setTimeout(180_000)
+  await prepare(page, { bypassAuth: true })
+  await page.addInitScript(() => {
+    window.Cypress = {}
+  })
+  await proxyTradeApi(page)
+  // VOTE/ALGO ~0.15; normal ticks around it: ... 0.14, 0.16 ...
+  await page.goto(`/en/liquidity/${MAINNET}/vote/ALGO?tick=normal`, {
+    waitUntil: 'domcontentloaded'
+  })
+  await expect(page.locator('[data-cy="mid-price-summary"]')).toBeVisible({ timeout: 90_000 })
+  await page.evaluate(() => {
+    window.__ADD_LIQUIDITY_DEBUG!.store.state.liquidityPriceRange = { min: 0.145, max: 0.146 }
+  })
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const s = window.__ADD_LIQUIDITY_DEBUG?.state
+          return s ? `${s.minPriceTrade}-${s.maxPriceTrade}` : 'loading'
+        }),
+      { timeout: 30_000 }
+    )
+    .toBe('0.14-0.16')
+})

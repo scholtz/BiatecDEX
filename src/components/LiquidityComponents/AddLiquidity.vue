@@ -52,9 +52,11 @@ import {
   precisionForTickType,
   tickTypeForPrecision,
   suggestTickTypeForRange,
+  tickGridBoundaries,
   type TickType,
   type FullConfig
 } from 'biatec-concentrated-liquidity-amm'
+import { MAX_DISTRIBUTION_BOUNDARIES } from '@/scripts/asset/calculateDistribution'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
@@ -1207,7 +1209,20 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
       const nextMax = hasHigh ? Math.max(state.maxPrice, high as number) : state.maxPrice
       // Only a real widening rebuilds the grid (and re-enters here); a window already that wide
       // (grid cut by the boundary cap) falls through and places the request on what exists.
-      if (nextMin !== state.minPrice || nextMax !== state.maxPrice) {
+      // ...and only if the widened grid can still hold both ends: the boundary cap cuts a too
+      // wide window (narrow ticks over decades) from the top, which would leave the high bound
+      // and the current price outside the grid - then the request is placed on what exists.
+      const widened = tickGridBoundaries(
+        nextMin,
+        nextMax,
+        state.precision,
+        MAX_DISTRIBUTION_BOUNDARIES
+      )
+      const fits =
+        widened.length > 1 &&
+        widened[widened.length - 1]! >= nextMax &&
+        (!(state.midPrice > 0) || widened[widened.length - 1]! >= state.midPrice)
+      if (fits && (nextMin !== state.minPrice || nextMax !== state.maxPrice)) {
         state.minPrice = nextMin
         state.maxPrice = nextMax
         setChartData()
@@ -1271,6 +1286,23 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
       state.shape = 'single'
     }
     if (!pinFundsExactBounds()) {
+      // The bins CONTAINING the request (low rounds down, high rounds up): rounding each bound
+      // to its nearest boundary could add a bin the request never touches (1450-1460 on normal
+      // ticks became 1300-1600).
+      const containingLow = (value: number) => {
+        let index = 0
+        dist.min.forEach((boundary, i) => {
+          if (boundary.toNumber() <= value * (1 + 1e-12)) index = i
+        })
+        return index
+      }
+      const containingHigh = (value: number) => {
+        const i = dist.max.findIndex((boundary) => boundary.toNumber() >= value * (1 - 1e-12))
+        return i === -1 ? dist.max.length - 1 : i
+      }
+      if (hasLow) nextLow = containingLow(low as number)
+      if (hasHigh) nextHigh = containingHigh(high as number)
+      if (nextHigh < nextLow) nextHigh = nextLow
       if (hasLow) low = dist.min[nextLow]!.toNumber()
       if (hasHigh) high = dist.max[nextHigh]!.toNumber()
     }
@@ -1335,6 +1367,8 @@ const releaseRoutePriceRange = () => {
   activeRouteRange = null
   exactRouteRange = null
   pendingRouteRange = null
+  // The link is gone: opening it again is a new arrival.
+  lastRouteLinkKey = null
   if (hadQuery) {
     updateRouteQuery({ low: undefined, high: undefined })
   }
@@ -1378,6 +1412,7 @@ const applyRouteOverrides = () => {
     pendingRouteRange = null
     activeRouteRange = null
     exactRouteRange = null
+    lastRouteLinkKey = null
     recalculateSingleDepositBounds()
   }
 }
@@ -2585,8 +2620,13 @@ const doLoadBalances = async (background: boolean) => {
     // The balances just changed (a deposit, a withdrawal, a swap...): a deposit amount typed earlier
     // must never exceed what the account holds now - bring it down to the new maximum.
     if (balancesKey() === keyAtStart) {
-      state.balancesLoaded = true
-      clampDepositsToBalances({ asset: !!currentAsset, currency: !!currentCurrency })
+      // A side with unknown decimals has no known balance (0 is not a confirmed zero): the
+      // deposit max stays off until the correction reloads (#110).
+      state.balancesLoaded = !currentAsset?.decimalsUnknown && !currentCurrency?.decimalsUnknown
+      clampDepositsToBalances({
+        asset: !!currentAsset && !currentAsset.decimalsUnknown,
+        currency: !!currentCurrency && !currentCurrency.decimalsUnknown
+      })
     }
 
     // Initial-load "lock ratio" split: instead of defaulting both sides to their full
