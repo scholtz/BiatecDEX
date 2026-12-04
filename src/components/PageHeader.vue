@@ -5,6 +5,7 @@ import Menubar from 'primevue/menubar'
 import Menu from 'primevue/menu'
 import Badge from 'primevue/badge'
 import Logo from '../assets/projects/dex.svg?raw'
+import { setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import { AssetsService } from '../service/AssetsService'
 import type { MenuItem } from 'primevue/menuitem'
 import { useRoute, useRouter } from 'vue-router'
@@ -68,7 +69,8 @@ const setAssetFromRoute = () => {
     if (asset) {
       store.state.assetCode = asset.code
       store.state.assetName = asset.name
-      store.state.pair.asset = asset
+      // Through setPairIfChanged (anti-freeze rules 2 and 8), not an in-place swap.
+      setPairIfChanged(store.state, { ...store.state.pair, asset })
     }
   }
   console.log('store.state.pair', store.state.pair)
@@ -90,7 +92,7 @@ const setCurrencyFromRoute = () => {
       if (currency.symbol) {
         store.state.currencySymbol = currency.symbol
       }
-      store.state.pair.currency = currency
+      setPairIfChanged(store.state, { ...store.state.pair, currency })
     }
   }
   makeMenu()
@@ -210,13 +212,14 @@ const makeMenu = () => {
             icon: isActive ? 'pi pi-check' : 'pi pi-cog',
             class: isActive ? 'active-network-item' : undefined,
             command: async () => {
-              if (store.state.env !== chain) {
+              const switched = store.state.env !== chain
+              if (switched) {
                 store.setChain(chain)
               }
               if (route.name && route.params) {
                 // A pool page names an app of the previous chain: go to the pair page of the
                 // new network instead (the pool id is another app, or none, there).
-                if (route.params.ammAppId) {
+                if (switched && route.params.ammAppId) {
                   router.replace({
                     name: 'liquidity-with-assets',
                     params: {

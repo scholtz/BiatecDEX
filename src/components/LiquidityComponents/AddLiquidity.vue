@@ -1127,6 +1127,12 @@ const parseScaledNumber = (value: string | undefined) => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+// The ?shape= the pool link arrived with (applyPoolRangeShape corrects only that one).
+let linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+// Whether the current pin came from the route query (applyRouteOverrides clears only that).
+let pinFromRouteQuery = false
+// The pool page whose own bounds were pinned (once per pool, see checkLoad).
+let poolPinnedFor: string | null = null
 // The request the grid window was last widened for (see applyRouteBoundsIfReady).
 let widenedForRequest: string | null = null
 // 'single' / 'wall' fund exactly the requested bounds; the bin shapes fund whole grid bins.
@@ -1380,8 +1386,12 @@ const applyRouteOverrides = () => {
     // A genuine inbound request: its bounds are the exact ones (re-assertions are not).
     exactRouteRange = { low, high }
     widenedForRequest = null
+    pinFromRouteQuery = true
     applyRouteBoundsIfReady('route-query')
-  } else {
+  } else if (pinFromRouteQuery) {
+    // The route's low/high are gone: its pin goes too (a pin of another origin - the pool's
+    // own bounds, a chart selection - stays).
+    pinFromRouteQuery = false
     pendingRouteRange = null
     activeRouteRange = null
     exactRouteRange = null
@@ -1521,8 +1531,12 @@ const applyPoolRangeShape = (low: number, high: number) => {
   // link built before #110 that said 'focused' for it) cannot be joined by a bin shape - it
   // would fund other pools - so 'single' wins over a bin shape in the link. (The current link
   // builder only says 'focused' for a one-bin pool, with that width as ?tick=.)
+  // Only the shape the LINK arrived with is corrected - never one the user picked meanwhile.
   const binShape = rawShape === 'focused' || rawShape === 'spread' || rawShape === 'equal'
-  if (!explicitShape || (binShape && decision.shape === 'single')) state.shape = decision.shape
+  const linkShape = rawShape === linkShapeAtArrival
+  if (!explicitShape || (binShape && linkShape && decision.shape === 'single')) {
+    state.shape = decision.shape
+  }
 }
 
 // visibleRangeFactorShared is the single source of truth (also used by the pool
@@ -1670,13 +1684,20 @@ const checkLoad = async () => {
       const poolLow = Number(ammPoolState.priceMin) / 1e9
       const poolHigh = Number(ammPoolState.priceMax) / 1e9
       applyPoolRangeShape(poolLow, poolHigh)
-      if (!activeRouteRange && !pendingRouteRange) {
+      if (
+        !activeRouteRange &&
+        !pendingRouteRange &&
+        poolPinnedFor !== String(route.params.ammAppId)
+      ) {
+        // Once per pool page: a range the user edited later is not replaced on a re-run.
+        poolPinnedFor = String(route.params.ammAppId)
         // No range in the link: the pool's own bounds are the request, pinned like one (#110) -
         // exact in 'single' / 'wall' (joins exactly this pool; the grid snap used to move an
         // off-grid pool's bounds to other boundaries), placed on its bin in the bin shapes.
         pendingRouteRange = { low: poolLow, high: poolHigh }
         exactRouteRange = { low: poolLow, high: poolHigh }
         widenedForRequest = null
+        pinFromRouteQuery = false
         applyRouteBoundsIfReady('pool-load')
       }
     }
@@ -2067,6 +2088,8 @@ const fetchData = async () => {
 watch(
   () => route.params.ammAppId,
   () => {
+    // Another pool link: its own arrival shape.
+    linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
     fetchData()
   }
 )
@@ -4652,6 +4675,7 @@ watch(
     pendingRouteRange = { low: range.min, high: range.max }
     exactRouteRange = { low: range.min, high: range.max }
     widenedForRequest = null
+    pinFromRouteQuery = false
     applyRouteBoundsIfReady('liquidity-chart-selection')
   }
 )
