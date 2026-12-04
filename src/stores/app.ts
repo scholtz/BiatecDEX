@@ -466,40 +466,38 @@ export const useAppStore = defineStore('app', () => {
     let assetFound = false
     let currencyFound = false
     // An asa<id> code names an asset of the network it was picked on: after a network
-    // switch the route still shows the old page, and the same id is an unrelated asset here.
+    // switch the same id is an unrelated asset here. A route OF this chain (a deep link that
+    // useRouteParams applies with setChain(route network)) names this chain's assets.
     const isIdCode = (code: string) => /^asa-?\d+$/i.test(code.trim())
-    const routeCodeUsable = (code: string) => !(networkChanged && isIdCode(code))
-    if (route?.params?.assetCode && route?.params?.assetCode != '') {
-      const assetCode = route.params.assetCode as string
-      const asset = routeCodeUsable(assetCode)
-        ? AssetsService.getAssets().filter((n) => n.network == chain && n.code == assetCode)[0]
-        : undefined
-      if (asset) {
-        // Through setPairIfChanged (anti-freeze rule 2), not an in-place swap watchers miss.
-        setPairIfChanged(state, { ...state.pair, asset })
-        state.assetCode = asset.code
-        state.assetName = asset.name
-        assetFound = true
-        console.warn(`Asset has been found: ${assetCode}`)
-      } else {
-        console.warn(`Asset with code ${assetCode} not found`)
-      }
+    const keptCodeUsable = (code: string) => !(networkChanged && isIdCode(code))
+    const routeOfChain = route?.params?.network === chain
+    const routeCodeUsable = (code: string) => routeOfChain || keptCodeUsable(code)
+    const routeSide = (raw: unknown): IAsset | undefined => {
+      if (typeof raw !== 'string' || raw === '' || !routeCodeUsable(raw)) return undefined
+      return AssetsService.getAssets().filter((n) => n.network == chain && n.code == raw)[0]
     }
-    if (route?.params?.currencyCode && route?.params?.currencyCode != '') {
-      const currencyCode = route.params.currencyCode as string
-      const currency = routeCodeUsable(currencyCode)
-        ? AssetsService.getAssets().filter((n) => n.network == chain && n.code == currencyCode)[0]
-        : undefined
-      if (currency) {
-        setPairIfChanged(state, { ...state.pair, currency })
-        state.currencyCode = currency.code
-        state.currencyName = currency.name
-        state.currencySymbol = currency.symbol
-        currencyFound = true
-        console.warn(`Currency has been found: ${currencyCode}`)
-      } else {
-        console.warn(`Currency with code ${currencyCode} not found`)
-      }
+    const routeAsset = routeSide(route?.params?.assetCode)
+    const routeCurrency = routeSide(route?.params?.currencyCode)
+    // Both sides resolved first and written ONCE (anti-freeze rule 2, through
+    // setPairIfChanged): one side at a time could form a self-pair in between, which
+    // setPairIfChanged refuses - leaving codes that disagree with the pair.
+    if (routeAsset || routeCurrency) {
+      setPairIfChanged(state, {
+        ...state.pair,
+        ...(routeAsset ? { asset: routeAsset } : {}),
+        ...(routeCurrency ? { currency: routeCurrency } : {})
+      })
+    }
+    if (routeAsset) {
+      state.assetCode = routeAsset.code
+      state.assetName = routeAsset.name
+      assetFound = true
+    }
+    if (routeCurrency) {
+      state.currencyCode = routeCurrency.code
+      state.currencyName = routeCurrency.name
+      state.currencySymbol = routeCurrency.symbol
+      currencyFound = true
     }
     // Codes that exist on this network are kept: setChain also runs for the network already
     // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
@@ -508,7 +506,7 @@ export const useAppStore = defineStore('app', () => {
     // An asa<id> code names an asset of the network it was picked on: after a network
     // switch the same id is an unrelated asset, so such a code is not kept then.
     const onChain = (code: string) => {
-      if (!routeCodeUsable(code)) return undefined
+      if (!keptCodeUsable(code)) return undefined
       const found = AssetsService.getAsset(code, chain)
       return found && found.network === chain ? found : undefined
     }
@@ -550,7 +548,15 @@ export const useAppStore = defineStore('app', () => {
     // A pair of another network (e.g. after a Settings preset - no route param re-applies it)
     // is rebuilt from the codes; a pair of this network is left to the route (useRouteParams).
     const pairOnChain = (a?: IAsset) => !!a && a.network === chain
-    if (!pairOnChain(state.pair?.asset) || !pairOnChain(state.pair?.currency)) {
+    // ...as is a pair whose sides disagree with the codes (a write refused as a self-pair).
+    const pairMatchesCodes =
+      state.pair?.asset?.code === state.assetCode &&
+      state.pair?.currency?.code === state.currencyCode
+    if (
+      !pairOnChain(state.pair?.asset) ||
+      !pairOnChain(state.pair?.currency) ||
+      !pairMatchesCodes
+    ) {
       const pair = AssetsService.selectPrimaryAsset(state.assetCode, state.currencyCode, chain)
       if (pair?.asset && pair.currency) {
         setPairIfChanged(state, pair as StorePair)

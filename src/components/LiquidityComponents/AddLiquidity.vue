@@ -1397,6 +1397,9 @@ const applyRouteOverrides = () => {
   }
 
   const rawShape = (route.query.shape as string | undefined)?.toLowerCase()
+  // Once the query holds another shape (the corrected one written back), a later explicit
+  // ?shape= - back/forward, a pasted link - is the user's again, the link's value included.
+  if (linkShapeCorrected && rawShape !== linkShapeAtArrival) linkShapeCorrected = false
   const correctedLinkShape = linkShapeCorrected && rawShape === linkShapeAtArrival
   if (
     rawShape &&
@@ -4526,13 +4529,16 @@ const applyTickPrecision = (precision: number, userChoice = false) => {
   // A coarse grid (e.g. wide/precision 0) can't represent the pinned price, so the
   // route enforcement would fight snapMin/MaxPriceToGrid forever. Clearing it lets
   // the range settle on the new grid (and become movable).
+  // A width arriving WITH the link keeps the link's range: it is placed again on the new
+  // width's grid once that grid exists (below).
+  const keepLinkRange =
+    !userChoice && pinFromRouteQuery && exactRouteRange ? { ...exactRouteRange } : null
   activeRouteRange = null
   exactRouteRange = null
   pendingRouteRange = null
   // The user's width over a pin from the link: its low/high leave the query too, or the next
   // query change (a fee or shape pick, applyRouteOverrides) would pin the old range again
-  // over the new width. A width arriving WITH the link keeps them (applyRouteOverrides
-  // places them on that width's grid).
+  // over the new width. A width arriving WITH the link keeps them (re-placed below).
   if (userChoice && pinFromRouteQuery) {
     if (route.query.low !== undefined || route.query.high !== undefined) {
       updateRouteQuery({ low: undefined, high: undefined })
@@ -4547,6 +4553,12 @@ const applyTickPrecision = (precision: number, userChoice = false) => {
   state.maxPrice = state.midPrice / visible
   state.prices = [0, 10]
   setChartData()
+  if (keepLinkRange) {
+    pendingRouteRange = { ...keepLinkRange }
+    exactRouteRange = keepLinkRange
+    widenedForRequest = null
+    applyRouteBoundsIfReady('route-width')
+  }
 }
 // Every assignment of state.precision (derived default, pool-range suggestion, a pick in
 // either panel) must reach the depth chart and the route: applyPoolRangeShape used to set
@@ -4692,6 +4704,7 @@ watch(
     if (range.min === range.max) {
       if (!(range.min > 0)) return
       if (state.shape === 'wall' && range.min === state.minPriceTrade) return
+      replaceRoutePinWithChartSelection()
       applyWallSelection(range.min)
       return
     }

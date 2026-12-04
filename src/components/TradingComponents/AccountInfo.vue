@@ -11,7 +11,7 @@ import AlgorandAddress from '@/components/AlgorandAddress.vue'
 
 import { formatAssetAmount } from '@/scripts/asset/formatAssetAmount'
 import formatNumber from '@/scripts/asset/formatNumber'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, isAlgoNativeNetwork } from '@/service/AssetsService'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { applyLastRoundOffsetToSuggestedParams } from '@/scripts/algo/applyLastRoundOffset'
 import algosdk from 'algosdk'
@@ -46,7 +46,11 @@ const state = reactive({
 const algoAsset = computed(() => {
   const native = AssetsService.getAssetById(0, store.state.env)
   // Only this network's own entry (getAssetById falls back to another chain's id 0).
-  return native?.network === store.state.env ? native : undefined
+  if (native?.network === store.state.env) return native
+  // A chain whose native asset is Algo without an entry of its own (Aramid): Algo's label.
+  return isAlgoNativeNetwork(store.state.env)
+    ? AssetsService.getAssetById(0, 'mainnet-v1.0')
+    : undefined
 })
 
 const delay = (ms: number) => {

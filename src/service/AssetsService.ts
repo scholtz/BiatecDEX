@@ -326,6 +326,9 @@ const ALGO_NATIVE_NETWORKS = new Set([
   'aramidmain-v1.0'
 ])
 
+/** Whether the network's native asset (id 0) is Algo - Aramid has no catalog entry for it. */
+export const isAlgoNativeNetwork = (network: string): boolean => ALGO_NATIVE_NETWORKS.has(network)
+
 export const AssetsService = {
   customAssetsVersion,
   getCurrencies() {
