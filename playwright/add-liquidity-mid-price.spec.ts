@@ -14,10 +14,10 @@ import { MAINNET, login, prepare, testCredentials } from './helpers/app'
  * This spec drives the real app on mainnet read-only (nothing is ever signed): it
  * reproduces the mis-priced state by setting the price manually, publishes the chart
  * click through the same store field the depth chart uses, enters 10000 VOTE + 0 GD and
- * asserts the live warning. With LIQUIDITY_TEST_EMAIL/PASSWORD set it also logs in and
- * checks that submitting is refused with an explanation (no review dialog, no success
- * toast), then corrects the price below the range and checks the plan is accepted (the
- * pre-sign review opens and is cancelled) - which is what the user wanted to do.
+ * asserts the form refuses the VOTE amount (currency-only mode: the range is below the
+ * price). It then corrects the price below the range and checks the VOTE deposit is taken;
+ * with LIQUIDITY_TEST_EMAIL/PASSWORD set it also logs in and checks the plan is accepted
+ * (the pre-sign review opens and is cancelled) - which is what the user wanted to do.
  */
 
 declare global {
@@ -30,6 +30,7 @@ declare global {
         minPriceTrade: number
         maxPriceTrade: number
         showPriceForm: boolean
+        depositAssetAmount: number
       }
       store: { state: { liquidityPriceRange: { min: number; max: number } | null } }
     }
@@ -136,7 +137,12 @@ test.describe('add liquidity never reports success without a submission', () => 
       }
     })
 
-    await page.goto(`/en/liquidity/${MAINNET}/vote/GD`, { waitUntil: 'domcontentloaded' })
+    // Narrow ticks: RANGE (0.02-0.022) must be whole bins entirely below STALE_PRICE. The
+    // default width follows live pool stats; on wide ticks 0.02-0.022 widens to the
+    // 0.02-0.05 bin, which contains 0.024, and there is nothing to warn about.
+    await page.goto(`/en/liquidity/${MAINNET}/vote/GD?tick=narrow`, {
+      waitUntil: 'domcontentloaded'
+    })
     if (creds) await login(page, creds.email, creds.password)
 
     // The panel resolves a mid price (aggregated cross-DEX first, then fallbacks) and
@@ -157,25 +163,22 @@ test.describe('add liquidity never reports success without a submission', () => 
     await publishChartRange(page)
     await fillDeposits(page, 10000, 0)
 
-    // Live warning: the range is below the price, so VOTE has nowhere to go.
+    // The range is below the price, so VOTE has nowhere to go: the form is in currency-only
+    // mode and does not take the VOTE amount at all (it used to accept it and only warn -
+    // the wrong-side deposit of the bug report is now prevented before any warning).
     const warning = page.locator('[data-cy="deposit-allocation-warning"]')
-    await expect(warning).toBeVisible({ timeout: 15_000 })
-    await expect(warning).toContainText(/below the current price/i)
-
-    if (creds) {
-      // Submitting must produce an error toast, no review dialog and no success toast.
-      await page.locator('[data-cy="add-liquidity-submit"]').first().click()
-      const errorToast = page.locator('.p-toast-message-error').first()
-      await expect(errorToast).toBeVisible({ timeout: 15_000 })
-      await expect(errorToast).toContainText(/below the current price/i)
-      await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(page.locator('.p-toast-message-success, .p-toast-message-info')).toHaveCount(0)
-    }
+    await expect
+      .poll(() => page.evaluate(() => window.__ADD_LIQUIDITY_DEBUG?.state.depositAssetAmount))
+      .toBe(0)
+    await expect(page.locator('.p-toast-message-success')).toHaveCount(0)
 
     // Correct the price below the range: the VOTE deposit is now placeable.
     await setMidPrice(page, CORRECTED_PRICE)
     await publishChartRange(page)
     await fillDeposits(page, 10000, 0)
+    await expect
+      .poll(() => page.evaluate(() => window.__ADD_LIQUIDITY_DEBUG?.state.depositAssetAmount))
+      .toBe(10000)
     await expect(warning).toHaveCount(0)
 
     if (creds) {

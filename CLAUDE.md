@@ -328,7 +328,9 @@ recursive-update detection does not exist:
    PrimeVue's Chart builds chart.js via an async `import().then()` with no unmount guard;
    a fast unmount+remount lets that stale callback fire on a torn-down instance, and
    chart.js throws an uncaught `"Cannot read properties of null (reading 'id')"` — this
-   froze a tab after repeated clicks (orphaned chart.js instances compounding). Use
+   froze a tab after repeated clicks (orphaned chart.js instances compounding). Related: a pinned price
+   bound (`activeRouteRange`) is exact - the grid snap must yield to it, or an off-grid pin and the snap
+   overwrite each other for ever (`playwright/add-liquidity-offgrid-pin.spec.ts`). Use
    `v-show` instead, with a stable non-null placeholder value if the component can't
    render before real data exists — see `AddLiquidity.vue`'s `chartDataStable` /
    `chartOptionsStable` and its `ROOT CAUSE` comment. Regression:
@@ -446,4 +448,5 @@ throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset param
 (`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).
 Custom assets are stored per network (`asa<id>@<network>`); signing sites resolve a `decimalsUnknown` side via
 `scripts/asset/resolveAssetDecimals.ts` and refuse only if algod cannot tell. Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.
+`getAsset(code, network)` never returns another network's entry (native asset excepted; catalog `aliases`).
 Regression: `playwright/trade-reporter-down.spec.ts`. Details: copilot-instructions.md "Trade reporter outage".

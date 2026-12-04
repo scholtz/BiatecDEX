@@ -1183,6 +1183,12 @@ wiring instead of re-reading the whole file:
   `state.minPriceTrade`/`maxPriceTrade` directly to the requested values, then separately
   snaps `state.prices` (the slider's bucket-index pair) to the closest existing
   `state.distribution.min[]`/`max[]` entries.
+- A pinned bound is exact: `snapMinPriceToGrid`/`snapMaxPriceToGrid` return early while
+  `activeRouteRange` pins that bound. An off-grid pin (0.02-0.022 on wide ticks) otherwise
+  ping-ponged with the snap for ever - a frozen tab (#110,
+  `playwright/add-liquidity-offgrid-pin.spec.ts`).
+- A `fetchData()` re-run for the same pair keeps a manual mid price and an open price
+  editor (`midPriceSource === 'manual' || showPriceForm` with the same pair key).
 - `releaseRoutePriceRange()` (wired to slider/InputNumber `@change`/`@input`) is the
   user-edit escape hatch: clears the pin and the `low`/`high` route query the moment the
   user takes over, so the pin can't fight their drag. Don't add a new inbound sync
@@ -1384,5 +1390,10 @@ connections, answers 5xx, or answers empty (#108). The reporter only accelerates
   and lists rows whose USD TVL is unknown when their pools hold liquidity (`isExploreAssetVisible`; TVL shows `—`).
 - `AssetInfo.vue`'s pair header resolves the current pair from the top-level route codes (rule 8), not from
   `store.state.pair.asset` - otherwise it showed the store's initial EUR/USD until the pair list loaded.
+- #110 follow-ups: `getAsset(code, network)` never returns another network's entry (native asset excepted;
+  catalog `aliases`, e.g. mainnet USD answers `USDC`); Settings' algod presets switch the network
+  (`applyAlgodPreset`) and `setChain('dockernet-v1')` configures the localhost algod; `getSessionAccount` keeps the
+  ARC-76 session account per session (the token is still made per request); AccountInfo / Add Liquidity show no
+  balance for `decimalsUnknown` assets (`formatAssetAmount`); `usePoolPairs` retries unknown asset ids (bounded).
 - Regression: `playwright/trade-reporter-down.spec.ts` (hang / refused / 503 / empty; trade page depth + header,
   liquidity pools, Explore rows, signed-in order reaching the ARC-76 prompt).

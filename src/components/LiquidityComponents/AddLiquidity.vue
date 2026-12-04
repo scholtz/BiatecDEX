@@ -1458,7 +1458,12 @@ const findNearestGridIndex = (
 // Snap a typed low price onto the nearest tick boundary. Values outside the grid
 // clamp to the first/last tick (so the edges behave), and low is kept <= high.
 // Assignments are guarded by `!==` so this converges without a feedback loop.
+// A pinned bound (activeRouteRange: route query or the depth chart's range) is exact and
+// re-asserted on every change, so the snap must not move it: an off-grid pin (e.g. a range
+// picked on narrow ticks while the grid is wide) made the snap and the pin overwrite each
+// other forever - a frozen tab (#110, anti-freeze rule 3). A user edit releases the pin first.
 const snapMinPriceToGrid = () => {
+  if (typeof activeRouteRange?.low === 'number') return
   const dist = state.distribution
   if (!dist || !dist.min || dist.min.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.min, state.minPriceTrade)
@@ -1472,6 +1477,7 @@ const snapMinPriceToGrid = () => {
 // Snap a typed high price onto the nearest tick boundary, clamping at the edges
 // and keeping high >= low.
 const snapMaxPriceToGrid = () => {
+  if (typeof activeRouteRange?.high === 'number') return
   const dist = state.distribution
   if (!dist || !dist.max || dist.max.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.max, state.maxPriceTrade)
@@ -1751,7 +1757,17 @@ const fetchData = async () => {
       }
       applyRouteBoundsIfReady('cypress-bypass')
     }
-    if (skipExternalPrice && typeof fallbackMidFromRoute === 'number') {
+    // A re-run for the SAME pair (route pair-order redirect, settings sync, sign-in) keeps
+    // what the user did: a price they set, or the price editor they just opened - it used to
+    // close the editor and overwrite the manual price with a re-resolved one (#110).
+    if (
+      state.midPriceResolvedPairKey === pairKey &&
+      state.midPrice > 0 &&
+      (state.midPriceSource === 'manual' || state.showPriceForm)
+    ) {
+      priceLoadedFromProvider = true
+    }
+    if (!priceLoadedFromProvider && skipExternalPrice && typeof fallbackMidFromRoute === 'number') {
       state.midPrice = fallbackMidFromRoute
       state.midPriceResolvedPairKey = pairKey
       state.midPriceSource = 'reference'

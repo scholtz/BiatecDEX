@@ -39,6 +39,13 @@ test('add liquidity from the landing page defaults to the most liquid tick width
   const add = page.locator('[data-cy^="asset-add-"]').filter({ has: page.locator('xpath=.') })
   const gold = page.locator('[data-cy="asset-add-gd"], [data-cy="asset-add-GD"]').first()
   await expect(gold.or(add.first())).toBeVisible({ timeout: 90_000 })
+  // The table sorts by 7-day APR and fits the viewport, so GD's row is not always on the
+  // first page: page through until it shows (bounded).
+  const next = page.locator('.p-paginator-next')
+  for (let i = 0; i < 30 && !(await gold.isVisible()); i++) {
+    if (!(await next.isEnabled())) break
+    await next.click()
+  }
   await gold.locator('button').click()
 
   await expect(page.locator('[data-cy="tick-type-wide"]')).toBeVisible({ timeout: 60_000 })
