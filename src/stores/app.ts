@@ -310,7 +310,8 @@ export const useAppStore = defineStore('app', () => {
   ) => {
     console.log('setChain', chain)
     // (state.env too: a network changed behind setChain's back)
-    const applyNodeDefaults = nodeConfiguredFor !== chain || state.env !== chain
+    const networkChanged = state.env !== chain
+    const applyNodeDefaults = nodeConfiguredFor !== chain || networkChanged
     nodeConfiguredFor = chain
     state.env = chain
     // Re-point the live trade-data hub connection (see tradeApi.ts/signalrService.ts for the
@@ -508,7 +509,10 @@ export const useAppStore = defineStore('app', () => {
     // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
     // (Only an entry OF this network counts: getAsset can return another network's entry for
     // an asa<id> code, and that code names a different asset here.)
+    // An asa<id> code names an asset of the network it was picked on: after a network
+    // switch the same id is an unrelated asset, so such a code is not kept then.
     const onChain = (code: string) => {
+      if (networkChanged && /^asa-?\d+$/i.test(code.trim())) return undefined
       const found = AssetsService.getAsset(code, chain)
       return found && found.network === chain ? found : undefined
     }

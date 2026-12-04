@@ -1,18 +1,31 @@
 import {
   precisionForTickType,
-  suggestTickTypeForRange,
+  TICK_TYPES,
+  tickGridBoundaryAbove,
   tickGridBoundaryBelow,
   type TickType
 } from 'biatec-concentrated-liquidity-amm'
 
+/** Whether [low, high] is exactly one bin of the given width's canonical grid. */
+const isOneBin = (low: number, high: number, tickType: TickType): boolean => {
+  const precision = precisionForTickType(tickType)
+  const same = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-9
+  // low starts the bin containing it, and that bin ends at high
+  return (
+    same(tickGridBoundaryBelow(low, precision), low) &&
+    same(tickGridBoundaryAbove(low, precision), high)
+  )
+}
+
 /**
  * The Add Liquidity shape a link to an EXISTING pool opens in (#110):
  * - 'wall' for a single-price pool;
- * - 'focused' on a width whose grid has the pool's bounds as boundaries (the pool is one of
- *   that width's bins, so the bin shapes fund exactly it and the user can extend the range);
- * - 'single' otherwise (a legacy pool such as 536-2140, or a `tickType` the pool is not on):
- *   a bin shape would place the range on that grid's bins and fund OTHER pools.
- * `tickType`: an explicit width (the link's ?tick=); else the widest width that fits.
+ * - 'focused' on the width in which the pool is exactly ONE bin (the bin shapes then fund
+ *   exactly it, and the user can extend the range to nearby bins);
+ * - 'single' otherwise - a legacy pool off every grid (536-2140), a pool spanning several bins
+ *   (1000-5000 on wide), or a `tickType` the pool is not one bin of: a bin shape would fund
+ *   OTHER pools (the bins inside / around it), never the linked one.
+ * `tickType`: an explicit width (the link's ?tick=); else every width is tried.
  */
 export const poolLinkShape = (
   low: number,
@@ -20,14 +33,7 @@ export const poolLinkShape = (
   tickType?: TickType
 ): { shape: 'wall' | 'single' } | { shape: 'focused'; tickType: TickType } => {
   if (!(high > low)) return { shape: 'wall' }
-  const width = tickType ?? suggestTickTypeForRange(low, high)
-  if (!width) return { shape: 'single' }
-  const precision = precisionForTickType(width)
-  const onGrid = (value: number, boundary: number) =>
-    Math.abs(boundary - value) <= Math.abs(value) * 1e-9
-  // A value is a boundary when the bin containing it starts there.
-  const poolOnGrid =
-    onGrid(low, tickGridBoundaryBelow(low, precision)) &&
-    onGrid(high, tickGridBoundaryBelow(high, precision))
-  return poolOnGrid ? { shape: 'focused', tickType: width } : { shape: 'single' }
+  const candidates: readonly TickType[] = tickType ? [tickType] : TICK_TYPES
+  const width = candidates.find((type) => isOneBin(low, high, type))
+  return width ? { shape: 'focused', tickType: width } : { shape: 'single' }
 }

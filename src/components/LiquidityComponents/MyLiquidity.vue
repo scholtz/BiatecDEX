@@ -249,10 +249,14 @@ const buildAddLiquidityLink = (pool: FullConfigWithAmmStatus): string => {
   // pool opened 'focused' was placed on grid bins and funded other pools).
   const low = Number(pool.min) / 1e9
   const high = Number(pool.max) / 1e9
-  const shape = pool.min === pool.max ? 'wall' : poolLinkShape(low, high).shape
+  const decision = pool.min === pool.max ? ({ shape: 'wall' } as const) : poolLinkShape(low, high)
   const params = new URLSearchParams({
     lpFee: pool.fee.toString(),
-    shape,
+    shape: decision.shape,
+    // The width the decision was made for travels with the link, so Add Liquidity decides
+    // from the same input (a page width differing from it must not turn the link into bins
+    // of another grid).
+    ...(decision.shape === 'focused' ? { tick: decision.tickType } : {}),
     low: formatScaledDecimal(pool.min),
     high: formatScaledDecimal(pool.max)
   })

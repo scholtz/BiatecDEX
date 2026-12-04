@@ -214,9 +214,16 @@ const makeMenu = () => {
                 store.setChain(chain)
               }
               if (route.name && route.params) {
+                // The codes setChain picked for the new network (the old network's codes name
+                // other or no assets there).
                 router.replace({
                   name: route.name as string,
-                  params: { ...route.params, network: store.state.env }
+                  params: {
+                    ...route.params,
+                    network: store.state.env,
+                    ...(route.params.assetCode ? { assetCode: store.state.assetCode } : {}),
+                    ...(route.params.currencyCode ? { currencyCode: store.state.currencyCode } : {})
+                  }
                 })
               } else {
                 router.push(

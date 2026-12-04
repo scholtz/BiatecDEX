@@ -6,11 +6,18 @@ describe('poolLinkShape (#110)', () => {
     expect(poolLinkShape(1.5, 1.5)).toEqual({ shape: 'wall' })
   })
 
-  it('a pool on a width grid opens focused on that width', () => {
+  it('a pool that is exactly one bin of a width opens focused on that width', () => {
     // wide bins 1000-2000-5000
-    expect(poolLinkShape(1000, 5000)).toEqual({ shape: 'focused', tickType: 'wide' })
+    expect(poolLinkShape(1000, 2000)).toEqual({ shape: 'focused', tickType: 'wide' })
     // normal bins ... 1400, 1600 ...
-    expect(poolLinkShape(1400, 1600).shape).toBe('focused')
+    expect(poolLinkShape(1400, 1600)).toEqual({ shape: 'focused', tickType: 'normal' })
+  })
+
+  // Review: a pool spanning several bins (1000-5000 = two wide bins) is not one bin - a bin
+  // shape would fund the bins inside it, never the pool.
+  it('a pool spanning several bins opens in single', () => {
+    expect(poolLinkShape(1000, 5000)).toEqual({ shape: 'single' })
+    expect(poolLinkShape(1400, 1800)).toEqual({ shape: 'single' })
   })
 
   // A legacy pool (536-2140) is on no grid: a bin shape would fund other pools.
@@ -20,6 +27,8 @@ describe('poolLinkShape (#110)', () => {
 
   it('an explicit width the pool is not on opens in single', () => {
     expect(poolLinkShape(1400, 1600, 'wide')).toEqual({ shape: 'single' })
-    expect(poolLinkShape(1000, 2000, 'normal')).toEqual({ shape: 'focused', tickType: 'normal' })
+    // 1000-2000 on normal ticks is many normal bins
+    expect(poolLinkShape(1000, 2000, 'normal')).toEqual({ shape: 'single' })
+    expect(poolLinkShape(1000, 1100, 'normal')).toEqual({ shape: 'focused', tickType: 'normal' })
   })
 })
