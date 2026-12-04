@@ -15,6 +15,7 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import { useRoute } from 'vue-router'
 import { signalrService } from '@/service/signalrService'
+import { setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import {
   DEFAULT_CHART_PROVIDER,
   readStoredChartProvider,
@@ -151,11 +152,13 @@ const reloadAccount = async (): Promise<void> => {
   console.log('reload account base')
 }
 const defaultState: IState = {
-  currencySymbol: 'EUR',
-  currencyName: 'EUR',
-  currencyCode: 'EUR',
-  assetCode: 'USD',
-  assetName: 'USD',
+  // Match the default pair below (asset EUR, currency USD): setChain now keeps codes that
+  // exist on the network, so inverted defaults would stay out of step with the pair.
+  currencySymbol: '$',
+  currencyName: 'USD',
+  currencyCode: 'USD',
+  assetCode: 'EUR',
+  assetName: 'EUR',
 
   price: 0,
   quantity: 0,
@@ -222,11 +225,27 @@ const defaultState: IState = {
   }),
   lastRoundOffset: DEFAULT_LAST_ROUND_OFFSET
 }
+/** defaultState with its nested pair and arrays copied (never shared with live state). */
+const freshDefaults = (): IState => {
+  // `unknown` cast: Object.fromEntries loses the key/value types; the entries are exactly
+  // defaultState's own (an IState), only arrays copied.
+  const copy = Object.fromEntries(
+    Object.entries(defaultState).map(([key, value]) => [
+      key,
+      Array.isArray(value) ? [...value] : value
+    ])
+  ) as unknown as IState
+  copy.pair = { ...defaultState.pair }
+  return copy
+}
+
 export const useAppStore = defineStore('app', () => {
   usePrimeVue()
   let lastTheme = localStorage.getItem('lastTheme')
   if (!lastTheme) lastTheme = 'lara-dark-teal'
-  const initState = { ...defaultState } as IState
+  // Nested defaults copied: components mutate pair / arrays in place, which must never
+  // reach defaultState (resetConfiguration restores from it).
+  const initState = freshDefaults()
   initState.theme = lastTheme
   console.log('initState.currentTheme:', initState.currentTheme, initState.theme)
   if (initState.currentTheme != initState.theme) {
@@ -478,8 +497,25 @@ export const useAppStore = defineStore('app', () => {
     }
     // Codes that exist on this network are kept: setChain also runs for the network already
     // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
-    if (!assetFound && AssetsService.getAsset(state.assetCode, chain)) assetFound = true
-    if (!currencyFound && AssetsService.getAsset(state.currencyCode, chain)) currencyFound = true
+    // (Only an entry OF this network counts: getAsset can return another network's entry for
+    // an asa<id> code, and that code names a different asset here.)
+    const onChain = (code: string) => {
+      const found = AssetsService.getAsset(code, chain)
+      return found && found.network === chain ? found : undefined
+    }
+    const keptAsset = assetFound ? undefined : onChain(state.assetCode)
+    if (keptAsset) {
+      state.assetCode = keptAsset.code
+      state.assetName = keptAsset.name
+      assetFound = true
+    }
+    const keptCurrency = currencyFound ? undefined : onChain(state.currencyCode)
+    if (keptCurrency) {
+      state.currencyCode = keptCurrency.code
+      state.currencyName = keptCurrency.name
+      state.currencySymbol = keptCurrency.symbol
+      currencyFound = true
+    }
     if (!assetFound) {
       console.log('asset not found, setting default asset')
       const chainAssets = AssetsService.getAssets().filter((n) => n.network == chain)
@@ -545,8 +581,12 @@ export const setChartProvider = (provider: ChartProvider) => {
 export const resetConfiguration = () => {
   localStorage.clear()
   const app = useAppStore()
-  // In place: replacing app.state orphaned the object setChain and the watchers hold.
-  Object.assign(app.state, defaultState)
+  // In place: replacing app.state orphaned the object setChain and the watchers hold. Nested
+  // defaults are copied (components mutate pair/arrays in place, which must never reach
+  // defaultState), and the pair goes through setPairIfChanged (anti-freeze rule 2).
+  const { pair, ...rest } = freshDefaults()
+  Object.assign(app.state, rest)
+  setPairIfChanged(app.state, pair)
   // ...which also cleared the contract clients: rebuild them for the (default) network.
   app.setChain(app.state.env as Parameters<typeof app.setChain>[0])
 

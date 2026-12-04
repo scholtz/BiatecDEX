@@ -59,6 +59,8 @@ describe('AssetsService.getAsset case-insensitive lookup', () => {
     // ...but only the ALGO family on Algo-native chains: VOI is not ALGO, 'voi' is not tAlgo.
     expect(AssetsService.getAsset('ALGO', 'voimain-v1.0')).toBeUndefined()
     expect(AssetsService.getAsset('voi', 'testnet-v1.0')).toBeUndefined()
+    // no native entry for Aramid in the catalog: nothing, never another network's ALGO
+    expect(AssetsService.getAsset('ALGO', 'aramidmain-v1.0')).toBeUndefined()
   })
 
   it('resolves USDC on mainnet to mainnet USDC (31566704, catalog code USD)', () => {

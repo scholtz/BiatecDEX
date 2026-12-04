@@ -2225,9 +2225,10 @@ watch(
     if (!corrected) return
     // Signed out there is no balance to load (and loadBalances would clear typed amounts).
     if (authStore.account) void loadBalances()
-    // A price derived from the placeholder's 0-decimal scale (orderbook fallback) is wrong
-    // too: resolve it again, even with the editor open (a manual price is kept).
-    if (state.midPriceSource !== 'manual') {
+    // A price derived from the placeholder's 0-decimal scale (the orderbook fallback; the
+    // aggregated / on-chain prices do not depend on it) is wrong too: resolve it again,
+    // even with the editor open.
+    if (state.midPriceSource === 'orderbook') {
       resolvePriceDespiteEditor = true
       fetchData()
     }

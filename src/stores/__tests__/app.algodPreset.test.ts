@@ -127,6 +127,34 @@ describe('algod presets and Localnet (#110)', () => {
     expect(store.state.clientIdentity).toBeUndefined()
   })
 
+  it('the default codes match the default pair', async () => {
+    const { useAppStore } = await loadStore()
+    const store = useAppStore()
+    expect(store.state.assetCode).toBe(store.state.pair.asset.code)
+    expect(store.state.currencyCode).toBe(store.state.pair.currency.code)
+  })
+
+  it('a code of another network is not kept on a network switch', async () => {
+    const { useAppStore } = await loadStore()
+    const { AssetsService } = await import('@/service/AssetsService')
+    AssetsService.ensureCustomAssets([{ assetId: 930001, network: 'mainnet-v1.0', decimals: 6 }])
+    const store = useAppStore()
+    store.setChain('mainnet-v1.0')
+    store.state.assetCode = 'asa930001'
+    store.setChain('testnet-v1.0')
+    expect(store.state.assetCode).not.toBe('asa930001')
+  })
+
+  it('reset restores the defaults without sharing them with the live state', async () => {
+    const { useAppStore, resetConfiguration } = await loadStore()
+    const store = useAppStore()
+    resetConfiguration()
+    const defaultAssetCode = store.state.pair.asset.code
+    store.state.pair.asset = { ...store.state.pair.asset, code: 'mutated' }
+    resetConfiguration()
+    expect(store.state.pair.asset.code).toBe(defaultAssetCode)
+  })
+
   it('the localnet preset switches to Localnet', async () => {
     const { useAppStore, applyAlgodPreset } = await loadStore()
     const store = useAppStore()

@@ -364,15 +364,8 @@ export const AssetsService = {
       // Only the ALGO family of codes, and only on chains whose native asset IS Algo: 'voi'
       // on testnet is not a way to say tAlgo, and 'ALGO' on Voi is not VOI.
       if (!ALGO_NATIVE_CODES.has(lowered) || !ALGO_NATIVE_NETWORKS.has(network)) return undefined
-      return (
-        Object.values(assets).find((v) => Number(v.assetId) === 0 && v.network === network) ??
-        Object.values(assets).find(
-          (v) =>
-            Number(v.assetId) === 0 &&
-            (v.code.toLowerCase() === lowered ||
-              Object.entries(assets).some(([k, e]) => e === v && k.toLowerCase() === lowered))
-        )
-      )
+      // This network's own native entry - never another network's (none for Aramid yet).
+      return Object.values(assets).find((v) => Number(v.assetId) === 0 && v.network === network)
     }
     // direct match first (legacy lookup without a network)
     if (code in assets) return assets[code]
