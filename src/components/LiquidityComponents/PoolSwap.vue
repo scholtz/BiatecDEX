@@ -112,11 +112,13 @@ watch(
         return
       }
       // Stale once a pool load started after this call (pool switch meanwhile).
+      // ...or once the signed-in account changed (sign-out clears the form meanwhile).
       const loadTokenAtStart = poolLoadToken
+      const accountAtStart = authStore.account
       await loadAccountBalances(
         state.assetAId,
         state.assetBId,
-        () => poolLoadToken !== loadTokenAtStart
+        () => poolLoadToken !== loadTokenAtStart || authStore.account !== accountAtStart
       )
     } else {
       state.userBalanceA = 0n

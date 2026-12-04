@@ -43,7 +43,11 @@ const state = reactive({
 // computed (not a one-off const): must re-resolve on network switch so it shows
 // e.g. "tAlgo" on testnet instead of staying pinned to mainnet's "Algo" forever. By id:
 // the native asset of Voi is VOI, which the code 'ALGO' does not name (#110).
-const algoAsset = computed(() => AssetsService.getAssetById(0, store.state.env))
+const algoAsset = computed(() => {
+  const native = AssetsService.getAssetById(0, store.state.env)
+  // Only this network's own entry (getAssetById falls back to another chain's id 0).
+  return native?.network === store.state.env ? native : undefined
+})
 
 const delay = (ms: number) => {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -251,7 +255,7 @@ const optIn = async (assetId: number) => {
             {{
               formatNumber(
                 state.algoBalance,
-                algoAsset?.decimals,
+                algoAsset?.decimals ?? 6,
                 undefined,
                 true,
                 undefined,

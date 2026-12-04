@@ -1595,6 +1595,12 @@ const fetchData = async () => {
   // Kept until the latest run completes (cleared in the finally below): a superseded forced
   // run must not lose the request.
   const forceResolve = resolvePriceDespiteEditor
+  // A forced re-resolve replaces a wrong-scale price: an open editor holding a draft of that
+  // price is closed (Apply would write the wrong scale back as a manual price).
+  if (forceResolve && userEditingMidPrice) {
+    userEditingMidPrice = false
+    state.showPriceForm = false
+  }
   const requestToken = ++fetchDataToken
   syncStorePairWithRoute()
   const isCypressEnv = typeof window !== 'undefined' && !!window.Cypress
@@ -1773,7 +1779,8 @@ const fetchData = async () => {
     if (
       state.midPriceResolvedPairKey === pairKey &&
       state.midPrice > 0 &&
-      (state.midPriceSource === 'manual' || (userEditingMidPrice && !forceResolve))
+      (state.midPriceSource === 'manual' ||
+        (userEditingMidPrice && state.showPriceForm && !forceResolve))
     ) {
       priceLoadedFromProvider = true
       // The kept price still needs a tick grid when a pair switch cleared it (switching back

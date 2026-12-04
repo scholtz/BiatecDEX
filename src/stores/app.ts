@@ -235,7 +235,6 @@ const freshDefaults = (): IState => {
       Array.isArray(value) ? [...value] : value
     ])
   ) as unknown as IState
-  copy.pair = { ...defaultState.pair }
   // Plain-object defaults too (pools is filled in place per network).
   for (const [key, value] of Object.entries(defaultState)) {
     if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
@@ -310,7 +309,8 @@ export const useAppStore = defineStore('app', () => {
     node?: { host: string; port: number; token: string }
   ) => {
     console.log('setChain', chain)
-    // (state.env too: resetConfiguration replaces the state without telling this closure)
+    // (state.env too: resetConfiguration resets the state's network without telling this
+    // closure)
     const applyNodeDefaults = nodeConfiguredFor !== chain || state.env !== chain
     nodeConfiguredFor = chain
     state.env = chain
@@ -552,7 +552,15 @@ export const useAppStore = defineStore('app', () => {
     const pairOnChain = (a?: IAsset) => !!a && a.network === chain
     if (!pairOnChain(state.pair?.asset) || !pairOnChain(state.pair?.currency)) {
       const pair = AssetsService.selectPrimaryAsset(state.assetCode, state.currencyCode, chain)
-      if (pair?.asset && pair.currency) setPairIfChanged(state, pair as StorePair)
+      if (pair?.asset && pair.currency) {
+        setPairIfChanged(state, pair as StorePair)
+        // The canonical order may swap the sides: the codes follow the pair.
+        state.assetCode = pair.asset.code
+        state.assetName = pair.asset.name
+        state.currencyCode = pair.currency.code
+        state.currencyName = pair.currency.name
+        state.currencySymbol = pair.currency.symbol
+      }
     }
     console.log('state', state)
   }

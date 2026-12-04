@@ -176,6 +176,16 @@ describe('algod presets and Localnet (#110)', () => {
     expect(store.state.pair.currency.network).toBe('dockernet-v1')
   })
 
+  // Review: the rebuilt pair could be inverted relative to the codes.
+  it('the codes follow a rebuilt pair', async () => {
+    const { useAppStore } = await loadStore()
+    const store = useAppStore()
+    store.setChain('mainnet-v1.0')
+    store.setChain('voimain-v1.0')
+    expect(store.state.assetCode).toBe(store.state.pair.asset.code)
+    expect(store.state.currencyCode).toBe(store.state.pair.currency.code)
+  })
+
   it('the localnet preset switches to Localnet', async () => {
     const { useAppStore, applyAlgodPreset } = await loadStore()
     const store = useAppStore()
