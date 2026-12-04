@@ -1,0 +1,64 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+
+vi.mock('primevue/config', () => ({ usePrimeVue: vi.fn() }))
+vi.mock('vue-router', () => ({ useRoute: vi.fn() }))
+vi.mock('algorand-authentication-component-vue', () => ({
+  useAVMAuthentication: () => ({ authStore: {} })
+}))
+vi.mock('@/service/signalrService', () => ({
+  signalrService: { setNetwork: vi.fn() }
+}))
+
+const loadStore = async () => {
+  const mod = await import('@/stores/app')
+  setActivePinia(createPinia())
+  return mod
+}
+
+describe('algod presets and Localnet (#110)', () => {
+  beforeEach(() => {
+    const data = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+      clear: () => data.clear()
+    })
+    vi.spyOn(console, 'log').mockImplementation(() => undefined)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  // setChain left the previous network's algod in place for Localnet, so every on-chain
+  // call (and the asset params filed under dockernet) went to another chain.
+  it('setChain configures the Localnet algod', { timeout: 30_000 }, async () => {
+    const { useAppStore } = await loadStore()
+    const store = useAppStore()
+    store.setChain('dockernet-v1')
+    expect(store.state.env).toBe('dockernet-v1')
+    expect(store.state.algodHost).toBe('http://localhost')
+    expect(store.state.algodPort).toBe(4001)
+  })
+
+  // The Settings presets used to point algod at another chain without changing the network.
+  it('the mainnet preset switches the network together with the node', async () => {
+    const { useAppStore, applyAlgodPreset } = await loadStore()
+    const store = useAppStore()
+    store.setChain('testnet-v1.0')
+    applyAlgodPreset('mainnet')
+    expect(store.state.env).toBe('mainnet-v1.0')
+    expect(store.state.algodHost).toBe('https://mainnet-api.algonode.cloud')
+  })
+
+  it('the localnet preset switches to Localnet', async () => {
+    const { useAppStore, applyAlgodPreset } = await loadStore()
+    const store = useAppStore()
+    store.setChain('mainnet-v1.0')
+    applyAlgodPreset('localnet')
+    expect(store.state.env).toBe('dockernet-v1')
+    expect(store.state.algodHost).toBe('http://localhost')
+  })
+})

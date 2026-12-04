@@ -298,15 +298,17 @@ export const useAppStore = defineStore('app', () => {
         state.indexerPort = 443
         state.indexerToken = ''
         break
-      // case 'dockernet-v1':
-      //   state.envName = 'Sandbox'
-      //   state.algodHost = 'http://localhost'
-      //   state.algodPort = 4001
-      //   state.algodToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-      //   state.indexerHost = 'http://localhost'
-      //   state.indexerPort = 8980
-      //   state.indexerToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-      //   break
+      // Localnet must get its own algod too: leaving the previous network's node in place
+      // sent every on-chain call of a Localnet session to another chain (#110).
+      case 'dockernet-v1':
+        state.envName = 'Sandbox'
+        state.algodHost = 'http://localhost'
+        state.algodPort = 4001
+        state.algodToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        state.indexerHost = 'http://localhost'
+        state.indexerPort = 8980
+        state.indexerToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        break
     }
     state.algorand = AlgorandClient.fromConfig({
       algodConfig: {
@@ -478,6 +480,22 @@ export const useAppStore = defineStore('app', () => {
  * watcher would not do: resetConfiguration replaces `state` with a new object, which a
  * watcher bound to the original object no longer sees.
  */
+/**
+ * Settings' algod presets. Each is a node of one network, so the network switches with it:
+ * pointing algod at another chain while `env` stayed put filed one chain's data under the
+ * other (#110). setChain applies the network's default node first, the preset's node after.
+ */
+export const applyAlgodPreset = (preset: 'mainnet' | 'localnet') => {
+  const app = useAppStore()
+  const chain = preset === 'mainnet' ? 'mainnet-v1.0' : 'dockernet-v1'
+  if (app.state.env !== chain) app.setChain(chain)
+  if (preset === 'mainnet') {
+    app.state.algodHost = 'https://mainnet-api.algonode.cloud'
+    app.state.algodPort = 443
+    app.state.algodToken = ''
+  }
+}
+
 export const setChartProvider = (provider: ChartProvider) => {
   const app = useAppStore()
   if (app.state.chartProvider !== provider) app.state.chartProvider = provider

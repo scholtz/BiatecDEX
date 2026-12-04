@@ -19,8 +19,10 @@ const store = (env: string) => ({
 describe('algodForEnv', () => {
   // #108 review: the store's algod fields are not set for every network (Localnet), and the
   // wallet network follows a switch asynchronously - the env's own network config decides.
-  it('uses the network config for networks setChain leaves unconfigured (Localnet)', () => {
-    expect(algodForEnv(store('dockernet-v1'))).toEqual({ server: 'http://localhost' })
+  it('uses the network config for networks setChain leaves unconfigured (Aramid)', () => {
+    expect(algodForEnv(store('aramidmain-v1.0'))).toEqual({
+      server: 'https://algod.aramidmain.a-wallet.net'
+    })
   })
 
   // Review finding: the user's Settings node must be honoured where setChain sets the
