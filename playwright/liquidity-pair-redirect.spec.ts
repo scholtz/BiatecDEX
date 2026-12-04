@@ -333,6 +333,10 @@ test.describe('#110 routes settle without a redirect loop', () => {
     await countNavigations(page)
     await page.goto(`/en/liquidity/${MAINNET}/USDC/USD`, { waitUntil: 'domcontentloaded' })
     await expectSettled(page)
+    // The URL is put back on the pair the page shows (two different assets).
+    const match = /\/liquidity\/mainnet-v1\.0\/([^/?]+)\/([^/?]+)/.exec(page.url())
+    expect(match, page.url()).not.toBeNull()
+    expect(`${match![1]}/${match![2]}`).not.toBe('USDC/USD')
   })
 
   test('a network switch from a pool page settles', async ({ page }) => {

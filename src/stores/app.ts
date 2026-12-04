@@ -466,15 +466,19 @@ export const useAppStore = defineStore('app', () => {
     let assetFound = false
     let currencyFound = false
     // An asa<id> code names an asset of the network it was picked on: after a network
-    // switch the same id is an unrelated asset here. A route OF this chain (a deep link that
-    // useRouteParams applies with setChain(route network)) names this chain's assets.
+    // switch the same id is an unrelated asset here (kept codes below).
     const isIdCode = (code: string) => /^asa-?\d+$/i.test(code.trim())
     const keptCodeUsable = (code: string) => !(networkChanged && isIdCode(code))
-    const routeOfChain = route?.params?.network === chain
-    const routeCodeUsable = (code: string) => routeOfChain || keptCodeUsable(code)
+    // The route's codes count only for a route OF this chain (a deep link that useRouteParams
+    // applies with setChain(route network)), or one without a network: a route of another
+    // network is the old page during a switch, its codes naming other assets here. Resolved
+    // like useRouteParams does (asa-<id> slugs, case, aliases), never another chain's entry.
+    const routeParamsNetwork = route?.params?.network
+    const routeUsable = !routeParamsNetwork || routeParamsNetwork === chain
     const routeSide = (raw: unknown): IAsset | undefined => {
-      if (typeof raw !== 'string' || raw === '' || !routeCodeUsable(raw)) return undefined
-      return AssetsService.getAssets().filter((n) => n.network == chain && n.code == raw)[0]
+      if (!routeUsable || typeof raw !== 'string' || raw === '') return undefined
+      const found = AssetsService.getAsset(raw, chain)
+      return found && found.network === chain ? found : undefined
     }
     const routeAsset = routeSide(route?.params?.assetCode)
     const routeCurrency = routeSide(route?.params?.currencyCode)

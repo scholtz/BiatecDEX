@@ -1,5 +1,5 @@
 import { ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
@@ -16,6 +16,7 @@ const placeholderLookups = new Set<string>()
 export function useRouteParams() {
   const store = useAppStore()
   const route = useRoute()
+  const router = useRouter()
 
   // Latched true once the first setRoutesVars run (network switch + asset
   // resolution, including any async algod lookup for unknown asa-<id> slugs) has
@@ -225,8 +226,20 @@ export function useRouteParams() {
     // silently revert the store to the wrong pair.
     if (runToken !== latestRunToken) return
     // An alias and the code it names (USDC/USD) are one asset - no pair: the store keeps its
-    // pair and codes (setPairIfChanged refuses a self-pair too).
-    if (isSelfPair(assetResolved ?? undefined, currencyResolved ?? undefined)) return
+    // pair and codes (setPairIfChanged refuses a self-pair too), and the URL is put back on
+    // that pair so it never names something else than the page shows. One replace to codes
+    // that are never a self-pair: it cannot come back here (anti-freeze rule 1).
+    if (isSelfPair(assetResolved ?? undefined, currencyResolved ?? undefined)) {
+      const { assetCode, currencyCode } = store.state
+      if (router && route.name && assetCode && currencyCode && assetCode !== currencyCode) {
+        void router.replace({
+          name: route.name,
+          params: { ...route.params, assetCode, currencyCode },
+          query: route.query
+        })
+      }
+      return
+    }
 
     if (assetResolved) {
       store.state.assetCode = assetResolved.code

@@ -4744,12 +4744,17 @@ watch(
       // Rebuild the window around the price and the selection, then place the selection like
       // any request (containing bins in the bin shapes, exact in single / wall; #110) - the
       // nearest-boundary snap here could add a bin the selection never touches.
+      // The old pin goes first: setChartData applies a pending one, which would widen the
+      // window toward it and write its bounds before the selection is placed.
+      replaceRoutePinWithChartSelection()
+      pendingRouteRange = null
+      activeRouteRange = null
+      exactRouteRange = null
       const visible = visibleRangeFactor()
       state.minPrice = Math.min(state.midPrice * visible, range.min)
       state.maxPrice = Math.max(state.midPrice / visible, range.max)
       state.ticksCalculated = true
       setChartData()
-      replaceRoutePinWithChartSelection()
       pendingRouteRange = { low: range.min, high: range.max }
       exactRouteRange = { low: range.min, high: range.max }
       widenedForRequest = null
@@ -4815,6 +4820,10 @@ const currentCurrencyDecimals = () =>
 // every keystroke — its `input` event, which fires per keystroke, instead carries the
 // freshly parsed value in `event.value`. Without this, typing into the field would sync
 // the currency side against the stale pre-edit amount until the field lost focus.
+// The balance a ratio sync may not exceed - none for a loaded side with unknown decimals
+// (#108 placeholder: its 0 is not a confirmed zero, and capping at it would wipe the amount).
+const ratioSyncCap = (balance: number, known: boolean): BigNumber =>
+  state.balancesLoaded && !known ? new BigNumber(Infinity) : new BigNumber(balance)
 const syncCurrencyFromAsset = (sourceAssetAmount?: number) => {
   // The 'single' shape targets one specific on-chain bin, whose two sides must be
   // deposited in THAT bin's actual reserve ratio (singleRatioAssetBase/CurrencyBase,
@@ -4828,7 +4837,7 @@ const syncCurrencyFromAsset = (sourceAssetAmount?: number) => {
   if (!Number.isFinite(assetAmount)) return
   const desired = BigNumber.min(
     new BigNumber(assetAmount).multipliedBy(currencyPerAsset),
-    new BigNumber(state.balanceCurrency)
+    ratioSyncCap(state.balanceCurrency, state.balanceCurrencyKnown)
   )
   const rounded = desired.decimalPlaces(currentCurrencyDecimals(), BigNumber.ROUND_FLOOR).toNumber()
   if (
@@ -4854,7 +4863,7 @@ const syncAssetFromCurrency = (sourceCurrencyAmount?: number) => {
   if (!Number.isFinite(currencyAmount)) return
   const desired = BigNumber.min(
     new BigNumber(currencyAmount).dividedBy(currencyPerAsset),
-    new BigNumber(state.balanceAsset)
+    ratioSyncCap(state.balanceAsset, state.balanceAssetKnown)
   )
   const rounded = desired.decimalPlaces(currentAssetDecimals(), BigNumber.ROUND_FLOOR).toNumber()
   if (

@@ -115,9 +115,13 @@ const rowQuantity = (row: IQuoteWithAmount): number =>
 // A pair side registered as a decimals placeholder (#108, reporter down) stores decimals 0:
 // amounts and prices scaled with it are off by orders of magnitude, so the depth shows '—'
 // and a row click does not copy them into the order form until the decimals are known (#110).
-const pairDecimalsKnown = computed(
-  () => !store.state.pair.asset.decimalsUnknown && !store.state.pair.currency.decimalsUnknown
-)
+// Tracks the top-level pair object (rule 8): a corrected side is always written as a NEW
+// pair through setPairIfChanged, and the depth scales with this very pair's decimals, so the
+// mask follows exactly what the numbers are computed with.
+const pairDecimalsKnown = computed(() => {
+  const pair = store.state.pair
+  return !pair.asset.decimalsUnknown && !pair.currency.decimalsUnknown
+})
 const UNKNOWN = '—'
 
 const setBid = (bid: IQuoteWithAmount) => {

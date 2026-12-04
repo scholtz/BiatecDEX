@@ -46,6 +46,8 @@ vi.mock('@/scripts/algo/algodAssetParams', () => ({
 }))
 vi.mock('@/scripts/algo/algodForEnv', () => ({ algodForEnv: vi.fn(() => undefined) }))
 vi.mock('vue-router', () => ({
+  // No router: the self-pair URL correction is not exercised here.
+  useRouter: () => undefined,
   // No params: setRoutesVars has nothing to resolve; only the registry watcher is exercised.
   useRoute: () => ({ params: {} })
 }))
