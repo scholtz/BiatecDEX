@@ -1183,11 +1183,15 @@ wiring instead of re-reading the whole file:
   `state.minPriceTrade`/`maxPriceTrade` directly to the requested values, then separately
   snaps `state.prices` (the slider's bucket-index pair) to the closest existing
   `state.distribution.min[]`/`max[]` entries.
-- Snap and pin must agree (#110, `playwright/add-liquidity-offgrid-pin.spec.ts`): in the
-  'single' / 'wall' shapes a pinned bound is exact and `snapMin/MaxPriceToGrid` leave it
-  alone; in the bin shapes the pin moves onto the grid bin with the snap (the funded bins).
-  An off-grid pin (0.02-0.022 on wide ticks) otherwise ping-ponged with the snap for ever -
-  a frozen tab.
+- Snap and pin must agree (#110, `playwright/add-liquidity-offgrid-pin.spec.ts`): the pin is
+  placed where it is applied - `applyRouteBoundsIfReady` puts a request on the grid bins it
+  lands on in the bin shapes (the funded bins) and keeps it exact in 'single' / 'wall'; the
+  request's exact bounds are kept in `exactRouteRange` and re-applied on a shape change.
+  `snapMin/MaxPriceToGrid` never move a pinned bound. An off-grid pin (0.02-0.022 on wide
+  ticks) otherwise ping-ponged with the snap for ever - a frozen tab.
+- `setSliderAndTick`'s no-distribution branch never overwrites pinned bounds, derives nothing
+  from a zero mid price and writes only changed values: every 'single'-shape link with
+  `low`/`high` froze the tab (0 bounds vs the pin, fresh `prices` array each pass).
 - A `fetchData()` re-run for the same pair keeps a manual mid price and a price editor the
   USER opened (`midPriceSource === 'manual' || (userEditingMidPrice && showPriceForm)` with
   the same pair key; `userEditingMidPrice` is set only by "Change price" and cleared when the

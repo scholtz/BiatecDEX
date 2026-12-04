@@ -9,6 +9,10 @@ import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChang
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
 import { withTimeout } from '@/scripts/common/withTimeout'
 
+// Background placeholder lookups in flight (one per asset, however often the route changes;
+// each lookup is bounded by fetchAlgodAssetParams' own deadline).
+const placeholderLookups = new Set<string>()
+
 export function useRouteParams() {
   const store = useAppStore()
   const route = useRoute()
@@ -76,6 +80,9 @@ export function useRouteParams() {
       // navigations used to wait up to 8 s here).
       if (asset && asset.network === network) {
         const placeholderId = Number(asset.assetId)
+        const lookupKey = `${network}:${placeholderId}`
+        if (placeholderLookups.has(lookupKey)) return asset
+        placeholderLookups.add(lookupKey)
         // Inside the chain: building the client can throw (bad node settings), which must
         // not reject findAsset - the placeholder still resolves the route.
         void Promise.resolve()
@@ -93,6 +100,7 @@ export function useRouteParams() {
             }
           })
           .catch((e) => console.error(`Asset ${placeholderId} params lookup failed`, e))
+          .finally(() => placeholderLookups.delete(lookupKey))
         return asset
       }
 

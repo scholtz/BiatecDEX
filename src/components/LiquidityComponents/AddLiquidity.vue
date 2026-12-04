@@ -283,6 +283,10 @@ let isSyncingSingleSlider = false
 let pendingRouteRange: { low?: number; high?: number } | null = null
 let isApplyingRouteRange = false
 let activeRouteRange: { low?: number; high?: number } | null = null
+// The pin's EXACT bounds as requested (route query / depth chart). In the bin shapes the
+// working pin (activeRouteRange) moves onto the grid bins it funds; 'single' re-applies these
+// exact bounds (e.g. joining the linked pool) - see snapMinPriceToGrid (#110).
+let exactRouteRange: { low?: number; high?: number } | null = null
 const ROUTE_ENFORCE_TOLERANCE = 1e-6
 
 const disableSingleSlider = () => {
@@ -1120,6 +1124,9 @@ const parseScaledNumber = (value: string | undefined) => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+// 'single' / 'wall' fund exactly the requested bounds; the bin shapes fund whole grid bins.
+// Declared before its first user (anti-freeze rule 7).
+const pinFundsExactBounds = () => state.shape === 'single' || state.shape === 'wall'
 const applyRouteBoundsIfReady = (source: string = 'route-query') => {
   if (state.e2eLocked) return
   if (!pendingRouteRange) return
@@ -1153,6 +1160,7 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
     if (!(wallPrice > 0)) {
       pendingRouteRange = null
       activeRouteRange = null
+      exactRouteRange = null
       return
     }
     // Keep the default-range recentering in setSliderAndTick from overriding the
@@ -1169,30 +1177,12 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
     return
   }
 
-  if (hasLow || hasHigh) {
-    activeRouteRange = {
-      low: hasLow ? (low as number) : activeRouteRange?.low,
-      high: hasHigh ? (high as number) : activeRouteRange?.high
-    }
-  }
-
-  isApplyingRouteRange = true
-  let didMutate = false
-
-  if (hasLow && state.minPriceTrade !== low) {
-    state.minPriceTrade = low as number
-    didMutate = true
-  }
-
-  if (hasHigh && state.maxPriceTrade !== high) {
-    state.maxPriceTrade = high as number
-    didMutate = true
-  }
-
-  state.ticksCalculated = true
-
+  // The grid cells the request lands on (once the grid exists).
   const dist = state.distribution
-  if (dist && Array.isArray(dist.labels) && dist.labels.length > 0) {
+  const gridReady = !!dist && Array.isArray(dist.labels) && dist.labels.length > 0
+  let nextLow = 0
+  let nextHigh = 0
+  if (gridReady && dist) {
     const clampIndex = (index: number) => Math.max(0, Math.min(index, dist.labels.length - 1))
     const findClosestIndex = (
       values: Array<{ toNumber: () => number }>,
@@ -1218,9 +1208,42 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
 
     const lowIndex = findClosestIndex(dist.min, low, currentLowIdx)
     const highIndex = findClosestIndex(dist.max, high, currentHighIdx)
-    const nextLow = Math.min(lowIndex, highIndex)
-    const nextHigh = Math.max(lowIndex, highIndex)
+    nextLow = Math.min(lowIndex, highIndex)
+    nextHigh = Math.max(lowIndex, highIndex)
+    // The bin shapes fund whole grid bins: the request is placed on the bins it lands on,
+    // so the bounds shown, checked and pinned are the bounds funded (#110). Deterministic -
+    // re-applying the same request (route re-read, shape change) gives the same result, so
+    // nothing re-asserts an off-grid value against the grid snap (that froze the tab).
+    // 'single' / 'wall' fund exactly the requested bounds and keep them.
+    if (!pinFundsExactBounds()) {
+      if (hasLow) low = dist.min[nextLow]!.toNumber()
+      if (hasHigh) high = dist.max[nextHigh]!.toNumber()
+    }
+  }
 
+  if (hasLow || hasHigh) {
+    activeRouteRange = {
+      low: hasLow ? (low as number) : activeRouteRange?.low,
+      high: hasHigh ? (high as number) : activeRouteRange?.high
+    }
+  }
+
+  isApplyingRouteRange = true
+  let didMutate = false
+
+  if (hasLow && state.minPriceTrade !== low) {
+    state.minPriceTrade = low as number
+    didMutate = true
+  }
+
+  if (hasHigh && state.maxPriceTrade !== high) {
+    state.maxPriceTrade = high as number
+    didMutate = true
+  }
+
+  state.ticksCalculated = true
+
+  if (gridReady) {
     if (state.prices[0] !== nextLow || state.prices[1] !== nextHigh) {
       state.prices = [nextLow, nextHigh]
       didMutate = true
@@ -1254,6 +1277,7 @@ const releaseRoutePriceRange = () => {
   const hadPin = activeRouteRange !== null || pendingRouteRange !== null
   const hadQuery = route.query.low !== undefined || route.query.high !== undefined
   activeRouteRange = null
+  exactRouteRange = null
   pendingRouteRange = null
   if (hadQuery) {
     updateRouteQuery({ low: undefined, high: undefined })
@@ -1284,10 +1308,13 @@ const applyRouteOverrides = () => {
 
   if (hasPriceOverride) {
     pendingRouteRange = { low, high }
+    // A genuine inbound request: its bounds are the exact ones (re-assertions are not).
+    exactRouteRange = { low, high }
     applyRouteBoundsIfReady('route-query')
   } else {
     pendingRouteRange = null
     activeRouteRange = null
+    exactRouteRange = null
     recalculateSingleDepositBounds()
   }
 }
@@ -1459,25 +1486,18 @@ const findNearestGridIndex = (
 // clamp to the first/last tick (so the edges behave), and low is kept <= high.
 // Assignments are guarded by `!==` so this converges without a feedback loop.
 // A pinned bound (activeRouteRange: route query or the depth chart's range) is re-asserted on
-// every change, so the snap and the pin must agree, or an off-grid pin (e.g. a range picked on
-// narrow ticks while the grid is wide) and the snap overwrite each other for ever - a frozen
-// tab (#110, anti-freeze rule 3):
-// - 'single' / 'wall' fund exactly the pinned bounds: the snap leaves them alone;
-// - the bin shapes fund the grid bins the slider selects: the pin moves onto them with the
-//   snap, so the range shown and checked is the range funded.
-// A user edit releases the pin first.
-const pinFundsExactBounds = () => state.shape === 'single' || state.shape === 'wall'
+// every change, so the snap must not move it - the two overwrote each other for ever on an
+// off-grid pin and froze the tab (#110, anti-freeze rule 3). The pin is placed correctly
+// where it is applied instead (applyRouteBoundsIfReady: on the funded grid bins in the bin
+// shapes, exact in 'single' / 'wall'). A user edit releases the pin first.
 const snapMinPriceToGrid = () => {
-  const pinned = typeof activeRouteRange?.low === 'number'
-  if (pinned && pinFundsExactBounds()) return
+  if (typeof activeRouteRange?.low === 'number') return
   const dist = state.distribution
   if (!dist || !dist.min || dist.min.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.min, state.minPriceTrade)
   if (idx === null) return
   if (idx > state.prices[1]) idx = state.prices[1]
   const snapped = dist.min[idx].toNumber()
-  // The pin moves first, so its re-assertion already expects the snapped value.
-  if (pinned && activeRouteRange) activeRouteRange.low = snapped
   if (state.prices[0] !== idx) state.prices[0] = idx
   if (state.minPriceTrade !== snapped) state.minPriceTrade = snapped
 }
@@ -1485,15 +1505,13 @@ const snapMinPriceToGrid = () => {
 // Snap a typed high price onto the nearest tick boundary, clamping at the edges
 // and keeping high >= low.
 const snapMaxPriceToGrid = () => {
-  const pinned = typeof activeRouteRange?.high === 'number'
-  if (pinned && pinFundsExactBounds()) return
+  if (typeof activeRouteRange?.high === 'number') return
   const dist = state.distribution
   if (!dist || !dist.max || dist.max.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.max, state.maxPriceTrade)
   if (idx === null) return
   if (idx < state.prices[0]) idx = state.prices[0]
   const snapped = dist.max[idx].toNumber()
-  if (pinned && activeRouteRange) activeRouteRange.high = snapped
   if (state.prices[1] !== idx) state.prices[1] = idx
   if (state.maxPriceTrade !== snapped) state.maxPriceTrade = snapped
 }
@@ -1789,6 +1807,7 @@ const fetchData = async () => {
         low: routeLowOverride,
         high: routeHighOverride
       }
+      exactRouteRange = { ...pendingRouteRange }
       applyRouteBoundsIfReady('cypress-bypass')
     }
     // A re-run for the SAME pair (route pair-order redirect, settings sync, sign-in) keeps
@@ -1988,6 +2007,7 @@ watch(
     if (asset === prevAsset && currency === prevCurrency) return
     pendingRouteRange = null
     activeRouteRange = null
+    exactRouteRange = null
     store.state.liquidityPriceRange = null
     store.state.liquidityGridWindow = null
     state.distribution = null
@@ -2048,6 +2068,16 @@ watch(
       updateRouteQuery({ shape: newShape.toString() })
     }
     setChartData()
+    // The range follows the shape (#110): a pinned request is placed again for the new shape
+    // (on the grid bins in the bin shapes, exact in 'single' / 'wall' - its exact bounds are
+    // kept for that); an unpinned off-grid range moves onto the bins a bin shape funds.
+    if (exactRouteRange && activeRouteRange) {
+      pendingRouteRange = { ...exactRouteRange }
+      applyRouteBoundsIfReady('shape-change')
+    } else if (!pinFundsExactBounds()) {
+      snapMinPriceToGrid()
+      snapMaxPriceToGrid()
+    }
     recalculateSingleDepositBounds()
   }
 )
@@ -4240,13 +4270,30 @@ const setSliderAndTick = () => {
       state.maxPrice = state.midPrice / visible
     }
   } else {
+    // No distribution yet. Anti-freeze rule 3 (#110): this branch ran in a loop with a pinned
+    // range (any 'single'-shape link with low/high froze the tab): with no mid price yet it
+    // wrote 0 bounds, the pin re-asserted its own, the next pass wrote 0 again, and every pass
+    // assigned a fresh prices array. So: never overwrite pinned bounds, derive nothing from a
+    // zero mid price, and write only values that differ.
     const trade = tradeRangeFactor()
     const visible = visibleRangeFactor()
-    state.minPriceTrade = state.midPrice * trade
-    state.maxPriceTrade = state.midPrice / trade
-    state.minPrice = state.midPrice * visible
-    state.maxPrice = state.midPrice / visible
-    state.prices = [0, 10]
+    if (state.midPrice > 0) {
+      if (typeof activeRouteRange?.low !== 'number') {
+        const low = state.midPrice * trade
+        if (state.minPriceTrade !== low) state.minPriceTrade = low
+      }
+      if (typeof activeRouteRange?.high !== 'number') {
+        const high = state.midPrice / trade
+        if (state.maxPriceTrade !== high) state.maxPriceTrade = high
+      }
+      const visibleLow = state.midPrice * visible
+      const visibleHigh = state.midPrice / visible
+      if (state.minPrice !== visibleLow) state.minPrice = visibleLow
+      if (state.maxPrice !== visibleHigh) state.maxPrice = visibleHigh
+    }
+    if (state.prices.length !== 2 || state.prices[0] !== 0 || state.prices[1] !== 10) {
+      state.prices = [0, 10]
+    }
     console.log('state.prices.no distribution yet', state.prices)
   }
   initPriceDecimalsState()
@@ -4297,6 +4344,7 @@ const applyTickPrecision = (precision: number) => {
   // route enforcement would fight snapMin/MaxPriceToGrid forever. Clearing it lets
   // the range settle on the new grid (and become movable).
   activeRouteRange = null
+  exactRouteRange = null
   pendingRouteRange = null
   // Rebuild the distribution for the new precision, then let setSliderAndTick
   // (ticksCalculated=false) re-center the range on that fresh grid.
@@ -4401,6 +4449,7 @@ watch(
 // (the slider index and the wall price input), exactly like a user edit would.
 const applyWallSelection = (price: number) => {
   activeRouteRange = null
+  exactRouteRange = null
   pendingRouteRange = null
   if (state.shape !== 'wall') state.shape = 'wall'
   // A wall order sits at an exact price (GD/USD has one at 0.9) that only exists on some
@@ -4481,6 +4530,7 @@ watch(
         state.pricesApplied = true
       }
       activeRouteRange = null
+      exactRouteRange = null
       pendingRouteRange = null
       const visible = visibleRangeFactor()
       state.minPrice = Math.min(state.midPrice * visible, range.min)
@@ -4502,6 +4552,7 @@ watch(
       return
     }
     pendingRouteRange = { low: range.min, high: range.max }
+    exactRouteRange = { low: range.min, high: range.max }
     applyRouteBoundsIfReady('liquidity-chart-selection')
   }
 )
@@ -4721,6 +4772,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
         high: typeof high === 'number' ? high : activeRouteRange?.high
       }
       pendingRouteRange = { low, high }
+      exactRouteRange = { low, high }
       applyRouteBoundsIfReady('debug-force')
       void nextTick(() => applyRouteBoundsIfReady('debug-force'))
     }

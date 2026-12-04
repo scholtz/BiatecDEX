@@ -309,8 +309,7 @@ export const useAppStore = defineStore('app', () => {
     node?: { host: string; port: number; token: string }
   ) => {
     console.log('setChain', chain)
-    // (state.env too: resetConfiguration resets the state's network without telling this
-    // closure)
+    // (state.env too: a network changed behind setChain's back)
     const applyNodeDefaults = nodeConfiguredFor !== chain || state.env !== chain
     nodeConfiguredFor = chain
     state.env = chain
@@ -568,7 +567,12 @@ export const useAppStore = defineStore('app', () => {
 
   setChain('mainnet-v1.0')
 
-  return { state, setChain }
+  /** The next setChain re-applies its network's defaults (resetConfiguration). */
+  const forgetNodeConfiguration = () => {
+    nodeConfiguredFor = null
+  }
+
+  return { state, setChain, forgetNodeConfiguration }
 })
 
 /**
@@ -615,7 +619,9 @@ export const resetConfiguration = () => {
   const { pair, ...rest } = freshDefaults()
   Object.assign(app.state, rest)
   setPairIfChanged(app.state, pair)
-  // ...which also cleared the contract clients: rebuild them for the (default) network.
+  // ...which also cleared the contract clients: rebuild them for the (default) network, with
+  // its default node.
+  app.forgetNodeConfiguration()
   app.setChain(app.state.env as Parameters<typeof app.setChain>[0])
 
   console.log('state is at default')

@@ -15,6 +15,7 @@ declare global {
     Cypress?: object
     __ADD_LIQUIDITY_DEBUG?: {
       state: {
+        shape: string
         minPriceTrade: number
         maxPriceTrade: number
         prices: number[]
@@ -73,4 +74,71 @@ test('an off-grid pinned range on wide ticks keeps the tab responsive and lands 
   expect(answer.min).toBe(answer.fundedMin)
   expect(answer.max).toBe(answer.fundedMax)
   expect(answer.max).not.toBe(0.022)
+})
+
+// Review (#110): the exact pinned bounds survive a round trip through a bin shape: 'single'
+// funds exactly them, the bin shape shows (and funds) the grid bins, 'single' again restores
+// the exact bounds from the link.
+test('an off-grid pin is exact in single, on the bins in a bin shape, exact again in single', async ({
+  page
+}) => {
+  test.setTimeout(180_000)
+  await prepare(page, { bypassAuth: true })
+  await page.addInitScript(() => {
+    window.Cypress = {}
+  })
+  await proxyTradeApi(page)
+  // A pool link (route low/high pin on the add-liquidity route): 0.14-0.16 is off the wide
+  // grid (0.1 / 0.2 boundaries).
+  await page.goto(
+    `/en/liquidity/${MAINNET}/vote/ALGO/3136517663/add?tick=wide&shape=single&low=0.14&high=0.16`,
+    { waitUntil: 'domcontentloaded' }
+  )
+  const bounds = () =>
+    page.evaluate(() => {
+      const s = window.__ADD_LIQUIDITY_DEBUG?.state
+      if (!s) return { min: NaN, max: NaN, fundedMin: undefined, fundedMax: undefined }
+      const d = s.distribution
+      return {
+        min: s.minPriceTrade,
+        max: s.maxPriceTrade,
+        fundedMin: d?.min[s.prices[0]!]?.toNumber(),
+        fundedMax: d?.max[s.prices[1]!]?.toNumber()
+      }
+    })
+  await expect
+    .poll(
+      async () => {
+        const b = await bounds()
+        return [b.min, b.max]
+      },
+      { timeout: 90_000 }
+    )
+    .toEqual([0.14, 0.16])
+
+  await page.evaluate(() => {
+    window.__ADD_LIQUIDITY_DEBUG!.state.shape = 'focused'
+  })
+  await expect
+    .poll(
+      async () => {
+        const b = await bounds()
+        return b.max !== 0.16 && b.min === b.fundedMin && b.max === b.fundedMax
+      },
+      { timeout: 15_000 }
+    )
+    .toBe(true)
+
+  await page.evaluate(() => {
+    window.__ADD_LIQUIDITY_DEBUG!.state.shape = 'single'
+  })
+  await expect
+    .poll(
+      async () => {
+        const b = await bounds()
+        return [b.min, b.max]
+      },
+      { timeout: 15_000 }
+    )
+    .toEqual([0.14, 0.16])
 })
