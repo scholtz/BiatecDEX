@@ -68,6 +68,8 @@ const assets = {
     assetId: 31566704,
     name: 'USD',
     code: 'USD',
+    // Circle USDC on mainnet: a 'USDC' route code must resolve here, not to testnet USDC.
+    aliases: ['USDC'],
     symbol: '$',
     decimals: 6,
     isCurrency: true,
@@ -344,8 +346,21 @@ export const AssetsService = {
       for (const v of Object.values(assets)) {
         if (v.code.toLowerCase() === lowered && v.network === network) return v
       }
+      for (const v of Object.values(assets)) {
+        if (v.network === network && v.aliases?.some((a) => a.toLowerCase() === lowered)) return v
+      }
+      // Never another network's entry (#110): the same code there is a different asset
+      // ('USDC' on mainnet used to resolve to testnet USDC 10458941). Only the native asset
+      // (id 0) is the same on every chain.
+      const native = Object.values(assets).find(
+        (v) =>
+          Number(v.assetId) === 0 &&
+          (v.code.toLowerCase() === lowered ||
+            Object.entries(assets).some(([k, e]) => e === v && k.toLowerCase() === lowered))
+      )
+      return native
     }
-    // direct match first
+    // direct match first (legacy lookup without a network)
     if (code in assets) return assets[code]
     // attempt case-insensitive lookup (some entries like 'vote' / 'voi' are lowercase)
     for (const [k, v] of Object.entries(assets)) {

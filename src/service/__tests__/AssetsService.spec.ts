@@ -47,6 +47,25 @@ describe('AssetsService.getAsset case-insensitive lookup', () => {
     expect(asset?.network).toBe('testnet-v1.0')
   })
 
+  // #110: a code that exists only on another network resolved to that network's entry
+  // ('USDC' on mainnet -> testnet USDC 10458941), building pairs whose ids belong to
+  // another chain ("asset pair is not registered", mis-scaled amounts).
+  it('never resolves a code to another network entry (native asset excepted)', () => {
+    expect(AssetsService.getAsset('VOTE', 'testnet-v1.0')).toBeUndefined()
+    expect(AssetsService.getAsset('tAlgo', 'mainnet-v1.0')?.assetId).toBe(0)
+  })
+
+  it('resolves USDC on mainnet to mainnet USDC (31566704, catalog code USD)', () => {
+    const asset = AssetsService.getAsset('USDC', 'mainnet-v1.0')
+    expect(asset?.assetId).toBe(31566704)
+    expect(asset?.network).toBe('mainnet-v1.0')
+    expect(AssetsService.getAsset('usdc', 'testnet-v1.0')?.assetId).toBe(10458941)
+  })
+
+  it('keeps the legacy any-network lookup when no network is given', () => {
+    expect(AssetsService.getAsset('VOTE')?.name).toBe('VoteCoin')
+  })
+
   it('resolves USDC by asset code on testnet (case-insensitive)', () => {
     const asset = AssetsService.getAsset('usdc', 'testnet-v1.0')
     expect(asset).toBeDefined()
