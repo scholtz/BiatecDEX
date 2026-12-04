@@ -56,6 +56,8 @@ import {
   type FullConfig
 } from 'biatec-concentrated-liquidity-amm'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import algosdk from 'algosdk'
 import { AssetsService } from '@/service/AssetsService'
 import { useAnimationFrameCoalescedRef } from '@/composables/useAnimationFrameCoalescedRef'
@@ -3610,9 +3612,54 @@ const buildReviewSummary = async (): Promise<AddLiquidityReviewModel | null> => 
   }
 }
 
+// A placeholder asset whose decimals could not be read (#108) would scale the deposit
+// wrongly. Checked on the very objects every deposit path scales with (resolved from the
+// route codes, not store.state.pair): a placeholder is resolved on algod (correcting the
+// registry those paths read), and the side that stays unknown is returned - the caller
+// refuses. A side the lookup just corrected is reported too: balances and amounts on the
+// form were computed with the wrong scale, so the user must re-check them first.
+// Runs before the review and again before signing.
+const unresolvedDecimalsAsset = async (): Promise<
+  { asset: IAsset; corrected: boolean } | undefined
+> => {
+  const env = store.state.env
+  const algod = algodForEnv(store.state)
+  for (const code of [store.state.assetCode, store.state.currencyCode]) {
+    const asset = AssetsService.getAsset(code, env)
+    const resolved = await resolveAssetDecimals(asset, env, algod)
+    if (resolved === null && asset) return { asset, corrected: false }
+    // Only a real change of scale needs a re-check (algod may just confirm the decimals).
+    if (resolved && asset && resolved.decimals !== asset.decimals) {
+      return { asset: resolved, corrected: true }
+    }
+  }
+  return undefined
+}
+const decimalsProblemMessage = (problem: { asset: IAsset; corrected: boolean }) =>
+  t(problem.corrected ? 'common.assetDecimalsCorrected' : 'common.assetDecimalsUnknown', {
+    asset: problem.asset.name
+  })
+
 // Entry point from the UI button: build the summary and open the review dialog.
 // The actual signing only happens after the user confirms.
+// Busy while the decimals check awaits algod: a second click must not open a second review.
+let addLiquidityChecking = false
 const addLiquidityClick = async () => {
+  if (addLiquidityChecking) return
+  addLiquidityChecking = true
+  const decimalsProblem = await unresolvedDecimalsAsset().finally(() => {
+    addLiquidityChecking = false
+  })
+  if (decimalsProblem) {
+    toast.add({
+      severity: decimalsProblem.corrected ? 'warn' : 'error',
+      summary: t('components.addLiquidity.title'),
+      detail: decimalsProblemMessage(decimalsProblem),
+      life: 8000
+    })
+    if (decimalsProblem.corrected) void loadBalances()
+    return
+  }
   const problem = precheckDepositAllocation()
   if (problem) {
     toast.add({
@@ -3646,6 +3693,12 @@ const onReviewConfirm = async () => {
 
 const executeAddLiquidity = async () => {
   try {
+    // Re-checked right before signing (see unresolvedDecimalsAsset).
+    const decimalsProblem = await unresolvedDecimalsAsset()
+    if (decimalsProblem) {
+      if (decimalsProblem.corrected) void loadBalances()
+      throw new Error(decimalsProblemMessage(decimalsProblem))
+    }
     console.log(
       'store.state.assetCode,store.state.currencyCode',
       store.state.assetCode,

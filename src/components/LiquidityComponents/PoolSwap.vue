@@ -17,6 +17,8 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import algosdk from 'algosdk'
 import { AssetsService } from '../../service/AssetsService'
+import { resolveAssetById } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useTransactionSigner } from '@/composables/useTransactionSigner'
 import type { TransactionSignerAccount } from '@algorandfoundation/algokit-utils/types/account'
@@ -30,6 +32,8 @@ const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
+// Declared before any (async) loader uses it - see CLAUDE.md anti-freeze rule 7.
+const poolSwapAlgod = () => algodForEnv(store.state)
 const props = defineProps<{
   class?: string
 }>()
@@ -214,7 +218,12 @@ const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
   calculateSwapAmount()
 }
 
+// Only the latest loadPool() writes: a slower earlier run (e.g. the previous pool, waiting
+// on an algod asset lookup) must not overwrite the current pool's state.
+let poolLoadToken = 0
 const loadPool = async () => {
+  const loadToken = ++poolLoadToken
+  const stale = () => loadToken !== poolLoadToken
   try {
     state.poolLoadFailed = false
     if (!store.state.clientConfig)
@@ -235,9 +244,27 @@ const loadPool = async () => {
       defaultSigner: dummyTransactionSigner
     })
     const stateGlobal = await biatecClammPoolClient.state.global.getAll()
+    if (stale()) return
     state.lpToken = stateGlobal.assetLp ?? 0n
     state.assetA = AssetsService.getAssetById(stateGlobal.assetA ?? 0n, store.state.env)
     state.assetB = AssetsService.getAssetById(stateGlobal.assetB ?? 0n, store.state.env)
+    // An asset this device has never registered (likely while the trade reporter is
+    // down), another network's entry for the id, or a decimals placeholder (#108) is
+    // resolved on algod right away - amounts and the quote scale by it. One that stays
+    // unknown is refused in executeSwapClick.
+    const env = store.state.env
+    const needsLookup = (a: IAsset | undefined) =>
+      !a || a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env)
+    if (needsLookup(state.assetA) || needsLookup(state.assetB)) {
+      const algod = poolSwapAlgod()
+      const [a, b] = await Promise.all([
+        resolveAssetById(stateGlobal.assetA ?? 0n, env, algod),
+        resolveAssetById(stateGlobal.assetB ?? 0n, env, algod)
+      ])
+      if (stale()) return
+      if (a) state.assetA = a
+      if (b) state.assetB = b
+    }
     if (
       stateGlobal.assetA !== undefined &&
       stateGlobal.assetB !== undefined &&
@@ -246,7 +273,7 @@ const loadPool = async () => {
       state.clientDummy = biatecClammPoolClient
       state.assetAId = stateGlobal.assetA
       state.assetBId = stateGlobal.assetB
-      state.pool = await biatecClammPoolClient.status({
+      const status = await biatecClammPoolClient.status({
         args: {
           appBiatecConfigProvider: store.state.clientConfig.appId,
           assetA: stateGlobal.assetA,
@@ -254,6 +281,8 @@ const loadPool = async () => {
           assetLp: stateGlobal.assetLp
         }
       })
+      if (stale()) return
+      state.pool = status
       state.poolBalanceA =
         (state.pool.assetABalance * 10n ** BigInt(state.assetA?.decimals ?? 0n)) / 10n ** 9n
       state.poolBalanceB =
@@ -264,6 +293,8 @@ const loadPool = async () => {
 
     await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB)
   } catch (err) {
+    // A superseded run's failure must not wipe the pool the current run loaded.
+    if (stale()) return
     // A pool switch (ammAppId route change) can fail after assetAId/assetBId were
     // already written for the NEW pool but before state.pool itself is (re)set -
     // without this, a stale state.pool from a DIFFERENT, previously-loaded pool
@@ -439,6 +470,21 @@ const executeSwapClick = async () => {
     }
     if (state.pool?.assetA === undefined || state.pool?.assetB === undefined || !state.lpToken) {
       throw new Error(t('components.poolSwap.errorPoolAssetsNotFound'))
+    }
+    // Never sign with a guessed scale (#108). The decimals are resolved in loadPool, with
+    // the pool balances and the quote computed from them; correcting them here would
+    // leave that quote stale - so refuse, and reload the pool for the next attempt.
+    // An unresolved side (never registered, algod did not answer) is refused too.
+    const env = store.state.env
+    const unknownSide = [state.assetA, state.assetB].find(
+      (a) => !a || a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env)
+    )
+    if (unknownSide !== undefined || !state.assetA || !state.assetB) {
+      void loadPool()
+      const unresolvedName =
+        unknownSide?.name ??
+        `#${(!state.assetA ? state.pool?.assetA : state.pool?.assetB)?.toString() ?? ''}`
+      throw new Error(t('common.assetDecimalsUnknown', { asset: unresolvedName }))
     }
     // `!state.quoteToReceive` would also be true for a quote that legitimately
     // resolved to 0n (e.g. an amount too small to produce any output at the

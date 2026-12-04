@@ -1,5 +1,9 @@
 {
   "common": {
+    "assetDecimalsUnknown": "A(z) {asset} tizedesjegyeinek számát még nem sikerült betölteni a blokkláncról, ezért az összegek nem számíthatók ki biztonságosan. Kérjük, próbálja újra egy pillanat múlva.",
+    "assetDecimalsCorrected": "A(z) {asset} adatai most töltődtek be a blokkláncról. Kérjük, ellenőrizze az árat és az összegeket, majd próbálja újra.",
+    "accountLoadTimeout": "A blokklánc-csomópont nem válaszolt időben. Az egyenlegek hamarosan újra betöltődnek.",
+    "tradeReporterUnavailable": "a kereskedési előzmények szolgáltatás átmenetileg nem érhető el - maga a kereskedés a megszokott módon működik",
     "languages": {
       "en": "Angol",
       "sk": "Szlovák",
@@ -422,6 +426,7 @@
     "traderDashboard": {
       "title": "Kereskedői panel",
       "subtitle": "Tekintse át az opt-in eszközöket, egyenlegeket és az élő USD értékeléseket.",
+      "valuationsUnavailable": "Az USD árak átmenetileg nem érhetők el. Az egyenlegek közvetlenül a blokkláncról származnak, a kereskedés a megszokott módon működik.",
       "selection": {
         "assetLabel": "Saját eszközöm",
         "currencyLabel": "Kvótázó eszköz",

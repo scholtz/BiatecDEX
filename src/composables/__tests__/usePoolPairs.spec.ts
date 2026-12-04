@@ -5,6 +5,8 @@ import { useAppStore } from '@/stores/app'
 import * as tradeApi from '@/service/tradeApi'
 import * as clammPkg from 'biatec-concentrated-liquidity-amm'
 import type { Pool } from '@/api/models'
+import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
+import { AssetsService } from '@/service/AssetsService'
 import type { FullConfig } from 'biatec-concentrated-liquidity-amm'
 
 vi.mock('@/stores/app')
@@ -15,6 +17,8 @@ vi.mock('@/scripts/algo/getAlgodClient', () => ({
   default: () => ({ mockAlgod: true })
 }))
 vi.mock('@/service/tradeApi')
+vi.mock('@/scripts/algo/algodAssetParams', () => ({ fetchAlgodAssetParamsCached: vi.fn() }))
+vi.mock('@/scripts/algo/algodForEnv', () => ({ algodForEnv: () => ({ mockAlgod: true }) }))
 vi.mock('biatec-concentrated-liquidity-amm', () => ({
   getPools: vi.fn()
 }))
@@ -28,6 +32,9 @@ const mockStoreFor = (network: string, poolProviderAppId: bigint | null = 123n) 
   const store = {
     state: {
       env: network,
+      algodHost: 'https://algod.example',
+      algodPort: 443,
+      algodToken: '',
       clientPP: poolProviderAppId !== null ? { appId: poolProviderAppId } : undefined
     }
   }
@@ -118,6 +125,51 @@ describe('usePoolPairs', () => {
 
     expect(tradeApi.fetchBiatecPools).not.toHaveBeenCalled()
     expect(result.hasPair(50, 60)).toBe(true)
+    scope.stop()
+  })
+
+  it('registers unknown pooled assets with their real algod params on the on-chain fallback', async () => {
+    const network = freshNetwork()
+    mockStoreFor(network)
+    vi.mocked(tradeApi.isTradeApiConfigured).mockReturnValue(true)
+    vi.mocked(tradeApi.fetchBiatecPools).mockRejectedValue(new Error('reporter down'))
+    vi.mocked(clammPkg.getPools).mockResolvedValue([fullConfig(7, 0, 987654321)])
+    vi.mocked(fetchAlgodAssetParamsCached).mockResolvedValue(
+      new Map([[987654321, { name: 'Fresh Token', unitName: 'FRSH', decimals: 4 }]])
+    )
+    const ensure = vi.spyOn(AssetsService, 'ensureCustomAssets')
+
+    const result = scope.run(() => usePoolPairs())!
+    await waitUntilLoaded(result.loaded)
+    for (let i = 0; i < 100 && ensure.mock.calls.length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 5))
+    }
+
+    expect(result.hasPair(0, 987654321)).toBe(true)
+    // ALGO is always known; only the unknown asset is looked up
+    expect(vi.mocked(fetchAlgodAssetParamsCached).mock.calls[0]![2]).toEqual([987654321])
+    expect(ensure).toHaveBeenCalledWith([
+      { assetId: 987654321, network, name: 'Fresh Token', unitName: 'FRSH', decimals: 4 }
+    ])
+    ensure.mockRestore()
+    scope.stop()
+  })
+
+  it('does not register an asset whose decimals algod could not provide', async () => {
+    const network = freshNetwork()
+    mockStoreFor(network)
+    vi.mocked(tradeApi.isTradeApiConfigured).mockReturnValue(false)
+    vi.mocked(clammPkg.getPools).mockResolvedValue([fullConfig(8, 0, 987654322)])
+    vi.mocked(fetchAlgodAssetParamsCached).mockResolvedValue(new Map())
+    const ensure = vi.spyOn(AssetsService, 'ensureCustomAssets')
+
+    const result = scope.run(() => usePoolPairs())!
+    await waitUntilLoaded(result.loaded)
+    await new Promise((r) => setTimeout(r, 30))
+
+    expect(result.hasPair(0, 987654322)).toBe(true)
+    expect(ensure).not.toHaveBeenCalled()
+    ensure.mockRestore()
     scope.stop()
   })
 

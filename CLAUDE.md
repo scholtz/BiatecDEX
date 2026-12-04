@@ -435,3 +435,15 @@ equal ids). One `<iframe>` (`data-cy="trade-chart"`, `data-chart-provider`), nev
 computed reads the top-level `assetCode`/`currencyCode`/`pair` (rule 8). `assetB` needs biatec-charting-widget#2 in
 production, otherwise the Biatec chart shows the asset's USD price. A USD-stablecoin quote omits `assetB` on purpose (asset's USD chart; see copilot-instructions.md "Trader chart provider"); the liquidity page has a `go-trade` button back to the pair's trading screen. Tests: `scripts/chart/__tests__/chartUrl.test.ts`,
 `stores/__tests__/app.chartProvider.test.ts`, `playwright/trader-chart-provider.spec.ts`.
+
+## Trade reporter outage (#108)
+
+Trading must work while AVMTradeReporter hangs / refuses / 5xx / answers empty. `api/axios-instance.ts` puts a
+deadline on every reporter request (12 s, pool list / asset-stat 30 s; not the ARC-14 token - algod only) and a per-network circuit
+breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 failures of different endpoints -> 30 s fast-fail with
+`TradeApiUnavailableError`, then one probe; any HTTP answer closes it). Fall back on ANY
+throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset params from algod
+(`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).
+Custom assets are stored per network (`asa<id>@<network>`); signing sites resolve a `decimalsUnknown` side via
+`scripts/asset/resolveAssetDecimals.ts` and refuse only if algod cannot tell. Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.
+Regression: `playwright/trade-reporter-down.spec.ts`. Details: copilot-instructions.md "Trade reporter outage".

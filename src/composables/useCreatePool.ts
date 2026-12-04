@@ -4,7 +4,7 @@ import { useToast } from 'primevue/usetoast'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { usePoolPairs } from '@/composables/usePoolPairs'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import type { BiatecAsset } from '@/api/models'
 
 /**
@@ -44,7 +44,9 @@ export function useCreatePool() {
           assetId: asset.assetId,
           name: asset.name,
           unitName: asset.symbol ?? asset.code,
-          decimals: asset.decimals
+          // A placeholder's stand-in 0 must not travel back into the registry as real
+          // decimals (onCreatePool registers what the form carries) - #108.
+          decimals: hasKnownDecimals(asset) ? asset.decimals : undefined
         }
       : null
     showCreatePool.value = true

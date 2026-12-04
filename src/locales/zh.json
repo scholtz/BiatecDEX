@@ -1,5 +1,9 @@
 {
   "common": {
+    "assetDecimalsUnknown": "尚未能从区块链加载 {asset} 的小数位数，因此无法安全计算金额。请稍后再试。",
+    "assetDecimalsCorrected": "刚刚从区块链加载了 {asset} 的信息。请检查价格和金额后重试。",
+    "accountLoadTimeout": "区块链节点未及时响应。余额将很快重新加载。",
+    "tradeReporterUnavailable": "交易历史服务暂时不可用——交易本身照常进行",
     "languages": {
       "en": "英语",
       "sk": "斯洛伐克语",
@@ -422,6 +426,7 @@
     "traderDashboard": {
       "title": "交易员面板",
       "subtitle": "查看您的已选择加入资产、余额和实时 USD 估值。",
+      "valuationsUnavailable": "USD 价格暂时不可用。余额直接来自区块链，交易照常进行。",
       "selection": {
         "assetLabel": "我的资产",
         "currencyLabel": "报价资产",

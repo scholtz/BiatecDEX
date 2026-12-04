@@ -1,8 +1,9 @@
 import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import algosdk from 'algosdk'
 import { useAppStore } from '@/stores/app'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
+import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import type { IAsset } from '@/interface/IAsset'
 import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
@@ -62,36 +63,39 @@ export function useRouteParams() {
       // Exact/case-insensitive code match, including asa-<id>/asa<id> slugs of
       // already-registered custom assets.
       let asset = AssetsService.getAsset(code, network)
-      if (asset) return asset
-
-      // An asa-<id> slug for an asset not (yet) registered on this device: fetch
-      // its params from the routed network's algod and register it, so bookmarked
-      // and shared liquidity URLs work on a fresh browser.
       const idMatch = /^asa-?(\d+)$/i.exec(code.trim())
-      if (idMatch) {
-        const assetId = Number(idMatch[1])
+      // An asa-<id> slug names an asset of THIS network; getAsset may have fallen back to
+      // another network's entry for the same id, which is a different asset.
+      if (idMatch && asset && asset.network !== network) asset = undefined
+      if (asset && hasKnownDecimals(asset)) return asset
+
+      // An asa-<id> slug for an asset not (yet) registered on this device, or a
+      // placeholder registered without decimals (trade reporter down, #108): fetch its
+      // params from the routed network's algod and register them, so bookmarked and
+      // shared liquidity URLs work on a fresh browser and amounts are never scaled
+      // with a guessed 0 decimals.
+      const lookupId = asset ? Number(asset.assetId) : idMatch ? Number(idMatch[1]) : null
+      if (lookupId !== null) {
+        let params: AlgodAssetParams | undefined
         try {
-          const algod = new algosdk.Algodv2(
-            store.state.algodToken ?? '',
-            store.state.algodHost,
-            store.state.algodPort
-          )
-          const info = await withTimeout(
-            algod.getAssetByID(assetId).do(),
-            5000,
-            `Timed out loading asset ${assetId} from algod`
-          )
-          return AssetsService.ensureCustomAsset({
-            assetId,
-            network,
-            name: info.params?.name,
-            unitName: info.params?.unitName,
-            decimals: Number(info.params?.decimals ?? 0)
-          })
+          // Uncached on purpose: an interactive navigation retries algod every time.
+          params = (await fetchAlgodAssetParams(algodForEnv(store.state), [lookupId])).get(lookupId)
         } catch (e) {
-          console.error(`Failed to load asset ${assetId} from algod (${network})`, e)
-          return null
+          console.error(`Failed to load asset ${lookupId} from algod (${network})`, e)
         }
+        if (!params) console.error(`Asset ${lookupId} params unavailable from algod (${network})`)
+        if (params) {
+          return AssetsService.ensureCustomAsset({
+            assetId: lookupId,
+            network,
+            name: params.name,
+            unitName: params.unitName,
+            decimals: params.decimals
+          })
+        }
+        // A placeholder still resolves the route (the order and deposit forms refuse an
+        // asset with decimalsUnknown), and the next successful lookup corrects it.
+        return asset ?? null
       }
 
       const allAssets = AssetsService.getAssets()
@@ -227,6 +231,37 @@ export function useRouteParams() {
       void setRoutesVars()
     },
     { deep: true }
+  )
+
+  // A pair side registered as a decimals placeholder (#108: trade reporter and algod
+  // unavailable) is corrected in the registry by whichever source learns the decimals
+  // first; push the corrected entry into the store pair at once, or the order form keeps
+  // refusing and balances keep a 0-decimal scale until the next navigation. Watches only
+  // the registry version (never the pair) and writes through setPairIfChanged, so it
+  // cannot feed back into itself.
+  watch(
+    () => AssetsService.customAssetsVersion.value,
+    () => {
+      const current = store.state.pair
+      const env = store.state.env
+      // A placeholder, or another network's entry for the id (its decimals belong to a
+      // different asset), is replaced once the registry has the right entry.
+      const needsUpdate = (a?: IAsset) =>
+        !!a && (a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env))
+      if (!needsUpdate(current?.asset) && !needsUpdate(current?.currency)) return
+      const pair = AssetsService.selectPrimaryAsset(
+        store.state.assetCode,
+        store.state.currencyCode,
+        store.state.env
+      )
+      // Only a corrected pair of THIS network is written: during a network switch the
+      // codes still name the previous network's assets (setRoutesVars sets them next).
+      const correct = (a?: IAsset) =>
+        !!a && a.decimalsUnknown !== true && (Number(a.assetId) === 0 || a.network === env)
+      if (pair && correct(pair.asset) && correct(pair.currency)) {
+        setPairIfChanged(store.state, pair as StorePair)
+      }
+    }
   )
 
   return {

@@ -254,7 +254,49 @@ const loadCustomAssets = (): { [key: string]: IAsset } => {
   }
 }
 
-let customAssets: { [key: string]: IAsset } = loadCustomAssets()
+/**
+ * Entries persisted by builds before #108 could carry a guessed 0 decimals without the
+ * `decimalsUnknown` flag - with or without a name (several paths registered a name but
+ * no decimals). Flag every live-registered entry with 0 decimals once: the next source
+ * that knows the decimals rewrites it (a real 0-decimal asset just gets confirmed).
+ */
+export const markLegacyGuessedDecimals = (entries: {
+  [key: string]: IAsset
+}): { [key: string]: IAsset } => {
+  const out: { [key: string]: IAsset } = {}
+  for (const [key, asset] of Object.entries(entries)) {
+    const guessed = asset.assetId !== 0 && asset.decimals === 0
+    out[key] = guessed && !asset.decimalsUnknown ? { ...asset, decimalsUnknown: true } : asset
+  }
+  return out
+}
+
+/** Whether an asset's decimals can be trusted (not a placeholder registered without them). */
+export const hasKnownDecimals = (asset: IAsset | undefined | null): boolean =>
+  !!asset && asset.decimalsUnknown !== true
+
+// Bumped when persisted entries need a one-time migration (2: legacy guessed decimals).
+const CUSTOM_ASSETS_VERSION_KEY = 'biatec.customAssets.version'
+const CUSTOM_ASSETS_VERSION = '2'
+
+const migrateCustomAssets = (entries: { [key: string]: IAsset }): { [key: string]: IAsset } => {
+  if (typeof window === 'undefined') return entries
+  try {
+    if (window.localStorage.getItem(CUSTOM_ASSETS_VERSION_KEY) === CUSTOM_ASSETS_VERSION) {
+      return entries
+    }
+    // Runs once: entries written later with real decimals 0 and no name must not be
+    // re-flagged on every load.
+    const migrated = markLegacyGuessedDecimals(entries)
+    window.localStorage.setItem(CUSTOM_ASSETS_KEY, JSON.stringify(migrated))
+    window.localStorage.setItem(CUSTOM_ASSETS_VERSION_KEY, CUSTOM_ASSETS_VERSION)
+    return migrated
+  } catch {
+    return entries
+  }
+}
+
+let customAssets: { [key: string]: IAsset } = migrateCustomAssets(loadCustomAssets())
 
 const persistCustomAssets = () => {
   if (typeof window === 'undefined') return
@@ -365,6 +407,7 @@ export const AssetsService = {
     }
 
     const additions: { [key: string]: IAsset } = {}
+    const staleKeys = new Set<string>()
     const results: IAsset[] = []
 
     for (const input of inputs) {
@@ -374,51 +417,65 @@ export const AssetsService = {
       // (id 0) is the one id that is identical on every chain, so any existing
       // entry is fine there.
       const existing = byKey.get(`${id}:${input.network}`) ?? (id === 0n ? algoAsset : undefined)
-      if (existing) {
+      // An entry registered without decimals (stored as 0) is replaced as soon as a
+      // source knows them - otherwise a guess made while the trade reporter was down
+      // would stay persisted and mis-scale the asset's amounts for good (#108).
+      const upgrade = existing?.decimalsUnknown === true && input.decimals !== undefined
+      if (existing && !upgrade) {
         results.push(existing)
         continue
       }
 
       const code = input.assetId === 0 ? 'ALGO' : `asa${input.assetId}`
       const asset: IAsset = {
+        // A corrected entry keeps its other settings (isCurrency, quotes, ...).
+        ...(upgrade ? existing : {}),
         assetId: input.assetId,
-        name: input.name || (input.assetId === 0 ? 'Algorand' : `Asset #${input.assetId}`),
-        symbol: input.unitName || input.name || (input.assetId === 0 ? 'ALGO' : code),
+        name:
+          input.name ||
+          (upgrade ? existing.name : undefined) ||
+          (input.assetId === 0 ? 'Algorand' : `Asset #${input.assetId}`),
+        symbol:
+          input.unitName ||
+          input.name ||
+          (upgrade ? existing.symbol : undefined) ||
+          (input.assetId === 0 ? 'ALGO' : code),
         code,
         decimals: input.decimals ?? (input.assetId === 0 ? 6 : 0),
         // Defaults to NOT a currency: an arbitrary newly-discovered live asset
         // shouldn't flood every "currency" (quote) dropdown - it's still fully
         // selectable as the "asset" (base) side either way. Pass isCurrency: true
         // explicitly for tokens that should also appear as a quote option.
-        isCurrency: input.isCurrency ?? false,
+        isCurrency: input.isCurrency ?? (upgrade ? existing.isCurrency : false),
         isAsa: true,
         isArc200: false,
-        quotes: [1, 10, 100, 1000],
+        quotes: upgrade ? existing.quotes : [1, 10, 100, 1000],
         network: input.network,
-        precision: 1
+        precision: upgrade ? existing.precision : 1
       }
-      // additions is keyed by `code` (asa<id>/ALGO), not network, matching how
-      // customAssets itself is stored/persisted below - pre-existing across
-      // separate calls too, but a single ensureCustomAssets() batch must not
-      // mix two different networks for the same numeric assetId, or the
-      // second silently overwrites the first here before the merge. Every
-      // current caller passes one fixed network per batch; this only guards
-      // against a future caller breaking that assumption.
-      if (additions[code] && additions[code].network !== asset.network) {
-        console.error(
-          `AssetsService.ensureCustomAssets: assetId ${input.assetId} registered for both ` +
-            `network "${additions[code].network}" and "${asset.network}" in the same batch - ` +
-            `only the last one will be persisted under code "${code}".`
-        )
+      if (upgrade) delete asset.decimalsUnknown
+      else if (input.decimals === undefined && input.assetId !== 0) asset.decimalsUnknown = true
+      // Stored per network (`asa<id>@<network>`): the same numeric id on another chain is
+      // a different asset, and a code-only key let registering one overwrite the other
+      // (#108 made such registrations routine). The asset's `code` - and so its URLs -
+      // stays `asa<id>`; entries persisted under the old code-only key keep working.
+      const storageKey = input.assetId === 0 ? code : `${code}@${input.network}`
+      if (upgrade) {
+        for (const [key, value] of Object.entries(customAssets)) {
+          if (value === existing) staleKeys.add(key)
+        }
       }
-      additions[code] = asset
+      additions[storageKey] = asset
       byKey.set(`${id}:${input.network}`, asset)
       if (id === 0n) algoAsset = asset
       results.push(asset)
     }
 
     if (Object.keys(additions).length > 0) {
-      customAssets = { ...customAssets, ...additions }
+      const kept = Object.fromEntries(
+        Object.entries(customAssets).filter(([key]) => !staleKeys.has(key))
+      )
+      customAssets = { ...kept, ...additions }
       persistCustomAssets()
       customAssetsVersion.value++
     }

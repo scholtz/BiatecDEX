@@ -1,9 +1,11 @@
 import { computed, reactive, watch, type ComputedRef } from 'vue'
 import { useAppStore } from '@/stores/app'
-import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchBiatecPools, isTradeApiConfigured } from '@/service/tradeApi'
 import { getPools } from 'biatec-concentrated-liquidity-amm'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
+import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import {
   buildPairGraph,
   getAllPairs,
@@ -83,6 +85,43 @@ const mapPoolToPairPool = (p: {
     assetA: p.assetIdA,
     assetB: p.assetIdB,
     tvlUsd: (p.totalTVLAssetAInUSD ?? 0) + (p.totalTVLAssetBInUSD ?? 0)
+  }
+}
+
+/**
+ * On-chain fallback only (#108): the reporter's asset catalog is what normally names the
+ * pooled assets, so while it is down a pair whose asset this browser has never seen
+ * would be missing from every selector (AssetInfo skips pairs with an unknown side).
+ * Register those assets from algod - with their real decimals, never a guess - in the
+ * background; selectors pick them up through AssetsService.customAssetsVersion.
+ */
+const registerUnknownPoolAssets = async (
+  network: string,
+  algod: NonNullable<ReturnType<typeof getAlgodClient>>,
+  pools: PairPool[]
+): Promise<void> => {
+  const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter((id) => {
+    if (id === 0) return false
+    // getAssetById falls back to another network's entry for the same id: only an
+    // entry of THIS network counts as known.
+    const known = AssetsService.getAssetById(id, network)
+    return !(hasKnownDecimals(known) && known?.network === network)
+  })
+  if (unknown.length === 0) return
+  try {
+    // Background: a screen blocking on its own lookups goes first.
+    const params = await fetchAlgodAssetParamsCached(network, algod, unknown, {
+      background: true
+    })
+    const inputs = unknown.flatMap((assetId) => {
+      const p = params?.get(assetId)
+      return p
+        ? [{ assetId, network, name: p.name, unitName: p.unitName, decimals: p.decimals }]
+        : []
+    })
+    if (inputs.length > 0) AssetsService.ensureCustomAssets(inputs)
+  } catch (error) {
+    console.error('usePoolPairs: algod asset metadata lookup failed', network, error)
   }
 }
 
@@ -167,6 +206,7 @@ const loadNetwork = (
             tvlUsd: 0
           }))
           onChainSucceeded = true
+          void registerUnknownPoolAssets(network, algod, pairPools)
         }
       } catch (error) {
         console.error('usePoolPairs: on-chain pool fallback failed', network, error)
@@ -227,16 +267,28 @@ export interface UsePoolPairsResult {
 
 export function usePoolPairs(): UsePoolPairsResult {
   const store = useAppStore()
-  const { activeNetworkConfig } = useNetwork()
 
   const currentState = computed<NetworkPoolPairsState>(() => cache[store.state.env] ?? emptyState())
 
   const load = (force = false) => {
     const network = store.state.env
+    // algod of store.state.env (setChain sets both together), not the wallet's active
+    // network, which follows asynchronously: right after a network switch that one still
+    // points at the previous chain, whose pools and asset params must not be filed here.
+    const algodForNetwork = (() => {
+      try {
+        return algodForEnv(store.state)
+      } catch {
+        return null
+      }
+    })()
+    // Captured with the algod: read after a slow reporter failure it could already be
+    // the next network's pool provider.
+    const poolProviderAppIdForNetwork = store.state.clientPP?.appId ?? null
     void loadNetwork(
       network,
-      () => (activeNetworkConfig.value ? getAlgodClient(activeNetworkConfig.value) : null),
-      () => store.state.clientPP?.appId ?? null,
+      () => algodForNetwork,
+      () => poolProviderAppIdForNetwork,
       force
     )
   }

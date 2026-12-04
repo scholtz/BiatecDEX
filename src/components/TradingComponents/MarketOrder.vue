@@ -18,6 +18,8 @@ import errorMessage from '@/scripts/common/errorMessage'
 import prepareSwapTransactions from '@/scripts/folks/prepareSwapTransactions'
 import fetchFolksSwapQuote from '@/scripts/folks/fetchFolksSwapQuote'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
+import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import { useToast } from 'primevue/usetoast'
 import initPriceDecimals from '@/scripts/asset/initPriceDecimals'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
@@ -153,6 +155,53 @@ const executeClick = async (type: 'buy' | 'sell') => {
       return
     }
 
+    // A placeholder asset whose decimals could not be read (#108) would scale every
+    // amount wrongly: resolve it on algod now, and refuse only if that fails.
+    const pairAsset = store.state.pair.asset
+    const pairCurrency = store.state.pair.currency
+    // Busy from the first await on, or a second click during the lookup sends twice.
+    state.executing = true
+    const [resolvedAsset, resolvedCurrency] = await Promise.all([
+      resolveAssetDecimals(pairAsset, store.state.env, algodForEnv(store.state)),
+      resolveAssetDecimals(pairCurrency, store.state.env, algodForEnv(store.state))
+    ]).finally(() => {
+      state.executing = false
+    })
+    // A side was just corrected: the limit price and quantity were entered (and the depth
+    // computed) with the wrong scale, and the pair is being re-applied - stop this click
+    // so the user re-checks them.
+    const corrected = [
+      [pairAsset, resolvedAsset],
+      [pairCurrency, resolvedCurrency]
+    ].find(([before, after]) => after != null && after.decimals !== before?.decimals)
+    if (corrected) {
+      toast.add({
+        severity: 'warn',
+        detail: t('common.assetDecimalsCorrected', { asset: corrected[1]!.name }),
+        life: 8000
+      })
+      return
+    }
+    // The pair changed during the lookup: the quantity and limit price belong to the old
+    // pair - build nothing (the user clicks again on the new pair).
+    if (
+      Number(store.state.pair.asset.assetId) !== Number(pairAsset.assetId) ||
+      Number(store.state.pair.currency.assetId) !== Number(pairCurrency.assetId)
+    ) {
+      return
+    }
+    if (!resolvedAsset || !resolvedCurrency) {
+      toast.add({
+        severity: 'error',
+        detail: t('common.assetDecimalsUnknown', {
+          asset: (resolvedAsset ? pairCurrency : pairAsset).name
+        }),
+        life: 8000
+      })
+      return
+    }
+    currency.decimals = resolvedCurrency.decimals
+
     if (store.state.quantity <= 0) {
       toast.add({
         severity: 'error',
@@ -181,9 +230,9 @@ const executeClick = async (type: 'buy' | 'sell') => {
         side: type,
         amount,
         sender,
-        assetId: store.state.pair.asset.assetId,
-        currencyId: store.state.pair.currency.assetId,
-        assetDecimals: store.state.pair.asset.decimals,
+        assetId: pairAsset.assetId,
+        currencyId: pairCurrency.assetId,
+        assetDecimals: resolvedAsset.decimals,
         currencyDecimals: currency.decimals,
         limitPrice: store.state.price,
         slippageBps: store.state.slippage,

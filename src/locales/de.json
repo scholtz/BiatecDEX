@@ -1,5 +1,9 @@
 {
   "common": {
+    "assetDecimalsUnknown": "Die Dezimalstellen von {asset} konnten noch nicht aus der Blockchain geladen werden, daher lassen sich die Beträge nicht sicher berechnen. Bitte versuchen Sie es gleich noch einmal.",
+    "assetDecimalsCorrected": "Die Daten von {asset} wurden gerade aus der Blockchain geladen. Bitte prüfen Sie Preis und Beträge und versuchen Sie es erneut.",
+    "accountLoadTimeout": "Der Blockchain-Knoten hat nicht rechtzeitig geantwortet. Die Salden werden in Kürze neu geladen.",
+    "tradeReporterUnavailable": "der Dienst für den Handelsverlauf ist vorübergehend nicht verfügbar - der Handel selbst funktioniert wie gewohnt",
     "languages": {
       "en": "Englisch",
       "sk": "Slowakisch",
@@ -422,6 +426,7 @@
     "traderDashboard": {
       "title": "Trader-Dashboard",
       "subtitle": "Überprüfen Sie Ihre angemeldeten Assets, Salden und Live-USD-Bewertungen.",
+      "valuationsUnavailable": "USD-Preise sind vorübergehend nicht verfügbar. Die Salden kommen direkt aus der Blockchain, der Handel funktioniert wie gewohnt.",
       "selection": {
         "assetLabel": "Mein Asset",
         "currencyLabel": "Quote-Asset",

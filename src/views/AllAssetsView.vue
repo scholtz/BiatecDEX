@@ -11,14 +11,13 @@ import { useAppStore } from '@/stores/app'
 import AssetLogo from '@/components/AssetLogo.vue'
 import { useI18n } from 'vue-i18n'
 import { useNetwork } from '@txnlab/use-wallet-vue'
-import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import {
   fetchTradeAssets,
   fetchAssetStats,
   isTradeApiConfigured,
   getScanExplorerBaseUrl
 } from '@/service/tradeApi'
-import { AssetsService, type CustomAssetInput } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals, type CustomAssetInput } from '@/service/AssetsService'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { useCreatePool } from '@/composables/useCreatePool'
 import Skeleton from 'primevue/skeleton'
@@ -34,7 +33,10 @@ import {
   type AppPoolInfo
 } from 'biatec-concentrated-liquidity-amm'
 import { getDummySigner } from '@/scripts/algo/getDummySigner'
-import { hasMinimumTvl } from '@/scripts/asset/minTvl'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
+import { fetchAlgodAssetParamsCached, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
+import { mapWithConcurrency } from '@/scripts/common/mapWithConcurrency'
+import { isExploreAssetVisible } from '@/scripts/asset/minTvl'
 import { computeWeightedPeriods } from '@/components/LiquidityComponents/weightedPeriods'
 import CreatePoolDialog from '@/components/LiquidityComponents/CreatePoolDialog.vue'
 import type { DataTableSortMeta } from 'primevue/datatable'
@@ -52,6 +54,10 @@ interface AssetRow {
   assetTvl: number // TVL when this asset is Asset A (primary)
   otherAssetTvl: number // TVL when this asset is Asset B (paired)
   totalTvlUsd: number
+  /** false when no USD price was available to compute the TVL (on-chain fallback, #108) */
+  tvlUsdKnown?: boolean
+  /** whether the asset's pools hold any balance (decides visibility when tvlUsdKnown is false) */
+  hasLiquidity?: boolean
   usdPrice?: number
   currentPriceUsd?: number | null // Current price in USD
   vwap1dUsd?: number | null // VWAP 1D in USD
@@ -306,6 +312,9 @@ const columnPickerOptions = computed(() =>
 const getE2EData = () => (typeof window !== 'undefined' ? window.__BIATEC_E2E : undefined)
 
 const loadToken = ref(0)
+// Parallel pool status() simulations in the on-chain fallback (bounded: public algod
+// rate-limits bursts; failed calls get one sequential retry).
+const POOL_STATUS_CONCURRENCY = 4
 
 const assetCatalog = computed(() => {
   void AssetsService.customAssetsVersion.value
@@ -357,13 +366,14 @@ const toNumber = (value: bigint | number | undefined | null) => {
 
 const aggregatedAssetRows = computed(() => {
   return state.assetRows
-    .filter((row) => hasMinimumTvl(row.totalTvlUsd))
+    .filter((row) => isExploreAssetVisible(row))
     .map((row) => {
       return {
         ...row,
-        formattedTotalTvl: formatUsd(row.totalTvlUsd),
-        formattedAssetTvl: formatUsd(row.assetTvl),
-        formattedOtherAssetTvl: formatUsd(row.otherAssetTvl)
+        // No USD price (trade reporter down, #108): '—', not a misleading $0.
+        formattedTotalTvl: row.tvlUsdKnown === false ? '—' : formatUsd(row.totalTvlUsd),
+        formattedAssetTvl: row.tvlUsdKnown === false ? '—' : formatUsd(row.assetTvl),
+        formattedOtherAssetTvl: row.tvlUsdKnown === false ? '—' : formatUsd(row.otherAssetTvl)
       }
     })
     .sort((a, b) => {
@@ -386,9 +396,11 @@ const totalTvl = computed(() => {
 // Until the first load settles the sum is unknown, so show a skeleton rather than "$0"; after a
 // failed load show a dash instead of a misleading zero.
 const totalTvlPending = computed(() => !state.hasLoaded && !state.error)
-const totalTvlText = computed(() =>
-  state.hasLoaded || !state.error ? formatUsd(totalTvl.value) : '—'
-)
+const totalTvlText = computed(() => {
+  // No USD prices (trade reporter down, #108): the sum is unknown, not $0.
+  if (state.assetRows.some((row) => row.tvlUsdKnown === false)) return '—'
+  return state.hasLoaded || !state.error ? formatUsd(totalTvl.value) : '—'
+})
 
 const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
   // USD valuations come from the trade API; skip when not configured for the
@@ -430,15 +442,20 @@ const mapAssetStatToRow = (stat: AssetStat): AssetRow | null => {
   // Register with AssetsService so the asset/currency selectors on the trade and
   // liquidity screens (AssetInfo.vue) list every asset that actually has live
   // pools here, not just the hand-curated catalog. A no-op when already known.
+  // A decimals placeholder is corrected with the reporter's decimals here.
+  const catalogAsset = assetCatalogById.value.get(assetId)
+  // No call when nothing could change (known decimals, or a placeholder this stat cannot
+  // correct either): ensureCustomAsset is O(catalog) per call.
   const asset =
-    assetCatalogById.value.get(assetId) ??
-    AssetsService.ensureCustomAsset({
-      assetId,
-      network: store.state.env,
-      name: stat.assetName ?? undefined,
-      unitName: stat.unitName ?? undefined,
-      decimals: stat.decimals ?? undefined
-    })
+    hasKnownDecimals(catalogAsset) || (catalogAsset && stat.decimals == null)
+      ? catalogAsset
+      : AssetsService.ensureCustomAsset({
+          assetId,
+          network: store.state.env,
+          name: stat.assetName ?? undefined,
+          unitName: stat.unitName ?? undefined,
+          decimals: stat.decimals ?? undefined
+        })
   const decimals = stat.decimals ?? asset?.decimals ?? 0
   // Prefer the curated catalog name over the server-reported one: the native
   // asset (id 0) has no real on-chain params, so the backend reports the same
@@ -486,7 +503,8 @@ const loadAssetStatsFromApi = async (): Promise<boolean> => {
 
     const missingAssetInputs: CustomAssetInput[] = []
     for (const stat of stats) {
-      if (stat.assetId === undefined || assetCatalogById.value.has(stat.assetId)) continue
+      if (stat.assetId === undefined) continue
+      if (hasKnownDecimals(assetCatalogById.value.get(stat.assetId))) continue
       missingAssetInputs.push({
         assetId: stat.assetId,
         network: store.state.env,
@@ -670,11 +688,15 @@ const loadAllAssets = async (showLoading = true) => {
       throw new Error('Pool Provider App ID is not set in the store.')
     }
 
-    const algod = getAlgodClient(activeNetworkConfig.value)
+    // Captured together (setChain sets both at once): a network switch during this load
+    // must not file one chain's asset params (cache, registry) under the other chain.
+    const network = store.state.env
+    const metaAlgod = algodForEnv(store.state)
 
     // Get all pools with empty assetId (0) to get all pools
     const allPools = await getPools({
-      algod: algod,
+      // the env's algod, like the asset params below: one chain per load
+      algod: metaAlgod,
       assetId: 0n,
       poolProviderAppId: store.state.clientPP.appId
     })
@@ -710,29 +732,53 @@ const loadAllAssets = async (showLoading = true) => {
 
     const assetIds = new Set<number>()
 
+    // Only needed for status() calls: a network without pools still loads (empty table).
+    if (allPools.length > 0 && !store.state.clientConfig?.appId) {
+      throw new Error('Biatec Config Provider App ID is not set in the store.')
+    }
+    const configAppId = store.state.clientConfig?.appId ?? 0n
+    const clientPP = store.state.clientPP
+
+    // One status() call per pool, a few in parallel: one by one this fallback (used while
+    // the trade reporter is down) took minutes before the first row appeared (#108).
+    const poolStatus = (pool: (typeof allPools)[number]) =>
+      new BiatecClammPoolClient({
+        algorand: clientPP.algorand,
+        appId: pool.appId,
+        defaultSender: dummySigner.address,
+        defaultSigner: dummySigner.transactionSigner
+      }).status({
+        args: {
+          appBiatecConfigProvider: configAppId,
+          assetA: pool.assetA,
+          assetB: pool.assetB,
+          assetLp: pool.lpTokenId
+        },
+        assetReferences: [pool.assetA, pool.assetB]
+      })
+    const statuses = await mapWithConcurrency(allPools, POOL_STATUS_CONCURRENCY, poolStatus)
+    // A rate-limited burst must not silently drop pools: retry the failed ones one by one.
+    const failedIndexes = statuses.flatMap((result, index) => (result.ok ? [] : [index]))
+    if (failedIndexes.length > 0 && requestId === loadToken.value) {
+      const retried = await mapWithConcurrency(failedIndexes, 1, (index) =>
+        poolStatus(allPools[index]!)
+      )
+      retried.forEach((result, i) => {
+        if (result.ok) statuses[failedIndexes[i]!] = result
+      })
+    }
+
+    if (requestId !== loadToken.value) {
+      if (shouldShowLoader) state.isLoading = false
+      return
+    }
+
     // Process each pool to get TVL data
-    for (const pool of allPools) {
+    for (const [poolIndex, pool] of allPools.entries()) {
       try {
-        const biatecClammPoolClient = new BiatecClammPoolClient({
-          algorand: store.state.clientPP.algorand,
-          appId: pool.appId,
-          defaultSender: dummySigner.address,
-          defaultSigner: dummySigner.transactionSigner
-        })
-
-        if (!store.state.clientConfig?.appId) {
-          throw new Error('Biatec Config Provider App ID is not set in the store.')
-        }
-
-        const status = await biatecClammPoolClient.status({
-          args: {
-            appBiatecConfigProvider: store.state.clientConfig.appId,
-            assetA: pool.assetA,
-            assetB: pool.assetB,
-            assetLp: pool.lpTokenId
-          },
-          assetReferences: [pool.assetA, pool.assetB]
-        })
+        const statusResult = statuses[poolIndex]!
+        if (!statusResult.ok) throw statusResult.error
+        const status = statusResult.value
 
         const assetAId = Number(pool.assetA)
         const assetBId = Number(pool.assetB)
@@ -807,6 +853,42 @@ const loadAllAssets = async (showLoading = true) => {
         console.error('Error fetching valuations:', valuationError)
       }
     }
+    // Superseded, or the network changed meanwhile (the valuations may be the new
+    // network's): register nothing from this load.
+    if (requestId !== loadToken.value || network !== store.state.env) {
+      if (shouldShowLoader) state.isLoading = false
+      return
+    }
+
+    // Assets neither the catalog nor the reporter knows (reporter down): read their
+    // params from algod - a guessed 0 decimals would mis-scale every amount (#108).
+    const algodParams = new Map<number, AlgodAssetParams>()
+    const needAlgod = Array.from(assetDataMap.keys()).filter(
+      (id) =>
+        !hasKnownDecimals(assetCatalogById.value.get(id)) &&
+        valuationMap.get(id)?.params?.decimals === undefined
+    )
+    if (needAlgod.length > 0) {
+      try {
+        const found = await fetchAlgodAssetParamsCached(network, metaAlgod, needAlgod)
+        found.forEach((params, id) => algodParams.set(id, params))
+      } catch (paramsError) {
+        console.error('Error fetching asset params from algod:', paramsError)
+      }
+      if (requestId !== loadToken.value) {
+        if (shouldShowLoader) state.isLoading = false
+        return
+      }
+    }
+    const metaOf = (assetId: number) => {
+      const valuation = valuationMap.get(assetId)?.params
+      const fromAlgod = algodParams.get(assetId)
+      return {
+        name: valuation?.name ?? fromAlgod?.name,
+        unitName: valuation?.unitName ?? fromAlgod?.unitName,
+        decimals: valuation?.decimals ?? fromAlgod?.decimals
+      }
+    }
 
     // Build asset rows
     const nextAssetRows: AssetRow[] = []
@@ -841,47 +923,42 @@ const loadAllAssets = async (showLoading = true) => {
     // measured to freeze the tab on a cold customAssets cache.
     const missingAssetInputs: CustomAssetInput[] = []
     for (const assetId of assetDataMap.keys()) {
-      if (assetCatalogById.value.has(assetId)) continue
-      const valuation = valuationMap.get(assetId)
+      if (hasKnownDecimals(assetCatalogById.value.get(assetId))) continue
+      const meta = metaOf(assetId)
+      // Unknown decimals are registered as a flagged placeholder (decimalsUnknown), so the
+      // row's code resolves for its actions and the next source that knows them corrects it.
       missingAssetInputs.push({
         assetId,
-        network: store.state.env,
-        name: valuation?.params?.name ?? undefined,
-        unitName: valuation?.params?.unitName ?? undefined,
-        decimals: valuation?.params?.decimals ?? undefined
+        network: network,
+        name: meta.name ?? undefined,
+        unitName: meta.unitName ?? undefined,
+        decimals: meta.decimals
       })
     }
-    // assetCatalogById recomputes synchronously on next access once the batch
-    // call above bumps AssetsService.customAssetsVersion, so the lookups below
-    // already see everything just registered - no need to also track the
-    // batch's own return value.
-    AssetsService.ensureCustomAssets(missingAssetInputs)
+    // The batch's own results are used per row below (they also cover an id-0 native
+    // asset registered for a network without a curated ALGO entry, which the
+    // env-filtered assetCatalogById would miss), so the loop never calls
+    // ensureCustomAsset (O(catalog) each) once per asset.
+    const registeredById = new Map(
+      AssetsService.ensureCustomAssets(missingAssetInputs).map((a) => [Number(a.assetId), a])
+    )
 
     for (const [assetId, data] of assetDataMap.entries()) {
       const valuation = valuationMap.get(assetId)
-      // Register with AssetsService so the asset/currency selectors on the trade
-      // and liquidity screens list every asset that actually has a live pool here
-      // (this is the on-chain fallback path, used when the asset-stat REST/SignalR
-      // path above is unavailable). A no-op when already known. Falls through to
-      // ensureCustomAsset directly (not just the env-filtered assetCatalogById
-      // map) for the rare case of an id-0 native asset reused across networks
-      // (see ensureCustomAssets' algoAsset handling) on a network with no
-      // curated ALGO entry of its own.
-      const asset =
-        assetCatalogById.value.get(assetId) ??
-        AssetsService.ensureCustomAsset({
-          assetId,
-          network: store.state.env,
-          name: valuation?.params?.name ?? undefined,
-          unitName: valuation?.params?.unitName ?? undefined,
-          decimals: valuation?.params?.decimals ?? undefined
-        })
+      // Every asset with a live pool is registered (batch above) so the selectors on the
+      // trade and liquidity screens list it; a decimals placeholder was corrected there
+      // when the reporter or algod knew the decimals.
+      const meta = metaOf(assetId)
+      const catalogAsset = assetCatalogById.value.get(assetId)
+      const asset = hasKnownDecimals(catalogAsset)
+        ? catalogAsset
+        : (registeredById.get(assetId) ?? catalogAsset)
 
-      // Get asset information from catalog or valuation or fallback
-      const decimals = asset?.decimals ?? valuation?.params?.decimals ?? 0
-      const name = asset?.name ?? valuation?.params?.name ?? `Asset #${assetId}`
-      const code = asset?.code ?? valuation?.params?.unitName?.toLowerCase() ?? `asa-${assetId}`
-      const symbol = asset?.symbol ?? asset?.code ?? valuation?.params?.unitName ?? code
+      // Get asset information from catalog or valuation/algod or fallback
+      const decimals = asset?.decimals ?? meta.decimals ?? 0
+      const name = asset?.name ?? meta.name ?? `Asset #${assetId}`
+      const code = asset?.code ?? meta.unitName?.toLowerCase() ?? `asa-${assetId}`
+      const symbol = asset?.symbol ?? asset?.code ?? meta.unitName ?? code
 
       const usdPrice = valuation?.priceUSD
 
@@ -915,6 +992,12 @@ const loadAllAssets = async (showLoading = true) => {
         assetTvl: assetTvlUsd,
         otherAssetTvl: otherAssetTvlUsd,
         totalTvlUsd,
+        // Unknown only when no USD prices could be loaded at all; with valuations, a
+        // missing price is a $0 side and the $100 minimum applies as usual.
+        tvlUsdKnown: valuationMap.size > 0 || usdPrice !== undefined,
+        hasLiquidity:
+          data.assetTvl > 0 ||
+          Array.from(data.otherAssetTvlContributions.values()).some((balance) => balance > 0),
         usdPrice,
         // Preserve previously computed dynamic metrics when present; only set currentPriceUsd initially if absent
         currentPriceUsd: preserved?.currentPriceUsd ?? (usdPrice || null),

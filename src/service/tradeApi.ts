@@ -32,6 +32,9 @@ const TRADE_API_BY_NETWORK: Record<string, string | undefined> = {
     undefined
 }
 
+/** Deadline for the big unfiltered downloads (pool list, asset-stat ~2 MB). */
+const LARGE_PAYLOAD_TIMEOUT_MS = 30_000
+
 export const getTradeApiBaseUrl = (env: string): string | undefined => TRADE_API_BY_NETWORK[env]
 
 export const isTradeApiConfigured = (env: string): boolean => !!getTradeApiBaseUrl(env)
@@ -130,7 +133,9 @@ export const fetchBiatecPools = async (
   const res = await axiosInstance<Pool[]>({
     url: `${base}/api/pool`,
     method: 'GET',
-    params: { protocol: 'Biatec', size: 10000, ...params }
+    params: { protocol: 'Biatec', size: 10000, ...params },
+    // The full pool list is large: a slow connection must not be mistaken for an outage.
+    timeout: LARGE_PAYLOAD_TIMEOUT_MS
   })
   return res?.data ?? []
 }
@@ -177,7 +182,9 @@ export const fetchAssetStats = async (
     const res = await axiosInstance<AssetStat[]>({
       url: `${base}/api/asset-stat`,
       method: 'GET',
-      params
+      params,
+      // ~2 MB unfiltered: a slow connection must not be mistaken for an outage.
+      timeout: LARGE_PAYLOAD_TIMEOUT_MS
     })
     return res?.data ?? []
   })()

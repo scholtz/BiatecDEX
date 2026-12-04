@@ -1,5 +1,9 @@
 {
   "common": {
+    "assetDecimalsUnknown": "Non è ancora stato possibile caricare dalla blockchain i decimali di {asset}, quindi gli importi non possono essere calcolati in modo sicuro. Riprova tra un momento.",
+    "assetDecimalsCorrected": "I dati di {asset} sono appena stati caricati dalla blockchain. Controlla prezzo e importi, poi riprova.",
+    "accountLoadTimeout": "Il nodo della blockchain non ha risposto in tempo. I saldi verranno ricaricati a breve.",
+    "tradeReporterUnavailable": "il servizio dello storico delle operazioni non è temporaneamente disponibile - il trading funziona normalmente",
     "languages": {
       "en": "Inglese",
       "sk": "Slovacco",
@@ -422,6 +426,7 @@
     "traderDashboard": {
       "title": "Dashboard trader",
       "subtitle": "Revisiona i tuoi asset optati, saldi e valutazioni USD in tempo reale.",
+      "valuationsUnavailable": "I prezzi in USD non sono temporaneamente disponibili. I saldi provengono direttamente dalla blockchain e il trading funziona normalmente.",
       "selection": {
         "assetLabel": "Il mio asset",
         "currencyLabel": "Asset di quotazione",

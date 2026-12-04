@@ -124,8 +124,26 @@ const selectedPair = computed<PairOption | null>({
     // the pool fetch yet, or the pair graph is still loading. The Select
     // still displays this via its #value slot even though it isn't clickable
     // in the dropdown list.
-    const asset = store.state.pair.asset
-    const currency = store.state.pair.currency
+    // Resolved from the top-level route codes, not store.state.pair.asset/.currency:
+    // those are swapped in place, which this computed never sees (CLAUDE.md rule 8) -
+    // while the pair list was still loading (trade reporter hanging, #108) the header
+    // kept showing the store's initial EUR/USD pair.
+    // Only on a route that names the pair: elsewhere (plain /trade) the store codes are
+    // setChain defaults that need not match the pair the order form trades.
+    void AssetsService.customAssetsVersion.value
+    const network = store.state.env
+    const routeNamesPair = !!route.params.assetCode && !!route.params.currencyCode
+    const routeAsset = routeNamesPair
+      ? AssetsService.getAsset(store.state.assetCode, network)
+      : undefined
+    const routeCurrency = routeNamesPair
+      ? AssetsService.getAsset(store.state.currencyCode, network)
+      : undefined
+    // Both sides from the route, or both from the store pair - never a mix of the two.
+    const [asset, currency] =
+      routeAsset && routeCurrency
+        ? [routeAsset, routeCurrency]
+        : [store.state.pair.asset, store.state.pair.currency]
     return asset && currency ? toPairOption(asset, currency) : null
   },
   set: (option: PairOption | null) => {

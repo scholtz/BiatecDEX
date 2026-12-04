@@ -11,6 +11,8 @@ export interface DashboardAsset {
   network: string
   usdPrice?: number
   usdValue?: number
+  /** decimals could not be read (reporter down and algod failed): no balance is shown */
+  decimalsUnknown?: boolean
 }
 
 export interface TraderDashboardComputed {
@@ -24,7 +26,8 @@ export interface TraderDashboardComputed {
       usdPriceLabel: string
       usdValueLabel: string
       usdValueRaw: number
-      baseAmountRaw: number
+      /** null when the decimals are unknown (no guessed-scale number anywhere) */
+      baseAmountRaw: number | null
       isFrom: boolean
     }[]
   >
@@ -62,11 +65,14 @@ export function useTraderDashboardComputed(
           assetName: row.name,
           assetCode: row.code ?? '',
           displayName,
-          amountLabel: formatNumber(row.amount, decimals, precision, true, locale.value, symbol),
+          // Unknown decimals: never scale the balance with a guess (#108).
+          amountLabel: row.decimalsUnknown
+            ? '—'
+            : formatNumber(row.amount, decimals, precision, true, locale.value, symbol),
           usdPriceLabel: formatUsd(row.usdPrice),
           usdValueLabel: formatUsd(row.usdValue),
           usdValueRaw,
-          baseAmountRaw: base,
+          baseAmountRaw: row.decimalsUnknown ? null : base,
           isFrom: selectedFromAssetCode.value === (row.code ?? '')
         }
       })

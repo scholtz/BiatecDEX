@@ -14,9 +14,12 @@ import AssetLogo from '@/components/AssetLogo.vue'
 import { useI18n } from 'vue-i18n'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useNetwork } from '@txnlab/use-wallet-vue'
-import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { fetchTradeAssets, isTradeApiConfigured, getScanExplorerBaseUrl } from '@/service/tradeApi'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
+import { algodForEnv } from '@/scripts/algo/algodForEnv'
+import { fetchAlgodAssetParamsCached } from '@/scripts/algo/algodAssetParams'
+import { withTimeout } from '@/scripts/common/withTimeout'
+import { isTradeApiOutage, TradeApiUnavailableError } from '@/service/tradeApiHealth'
 import { useLiveAssetCatalog } from '@/composables/useLiveAssetCatalog'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { mergeHeldAndPooledOptions } from '@/scripts/asset/mergeHeldAndPooledOptions'
@@ -47,6 +50,8 @@ const router = useRouter()
 const state = reactive({
   isLoading: false,
   error: '',
+  // Trade reporter down (#108): balances are shown without USD values - say why.
+  valuationsUnavailable: false,
   assets: [] as DashboardAsset[]
 })
 
@@ -68,6 +73,13 @@ const formatUsd = (value?: number) => {
 // Use toRef so mutations to state.assets propagate into composable
 const assetsRef = toRef(state, 'assets')
 const loadToken = ref(0)
+let loadInFlight = false
+const ACCOUNT_LOAD_TIMEOUT_MS = 15_000
+// Per valuation chunk: the poll is skipped while a load runs, so a chunk waiting on a
+// hanging dependency (e.g. the ARC-14 token's algod call) must still end; chunks that
+// finished are kept.
+const VALUATION_CHUNK_TIMEOUT_MS = 20_000
+const VALUATION_CHUNK_TIMEOUT_MESSAGE = 'valuation chunk timed out'
 
 let intervalId: ReturnType<typeof setInterval> | undefined
 
@@ -229,18 +241,43 @@ const extractUnitName = (raw: RawAssetLike): string | undefined => {
   return undefined
 }
 
-const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
+// `partial`: some (not all) chunks failed - the caller still shows the USD notice.
+const fetchValuations = async (
+  ids: number[]
+): Promise<{ valuations: BiatecAsset[]; partial: boolean }> => {
   // Only the trade API has USD valuations; skip entirely when it is not
   // configured for the active network (avoids mainnet metadata leaking in).
-  if (!isTradeApiConfigured(store.state.env)) return []
+  if (!isTradeApiConfigured(store.state.env)) return { valuations: [], partial: false }
   const chunkSize = 20
   const aggregated: BiatecAsset[] = []
+  // Each chunk settles on its own: one failing chunk (or the breaker opening midway)
+  // keeps the valuations already fetched. Only "every chunk failed" is a failure.
+  let lastError: Error | null = null
   for (let i = 0; i < ids.length; i += chunkSize) {
     const chunk = ids.slice(i, i + chunkSize)
-    const data = await fetchTradeAssets(store.state.env, { ids: chunk.join(',') })
-    aggregated.push(...data)
+    try {
+      aggregated.push(
+        ...(await withTimeout(
+          fetchTradeAssets(store.state.env, { ids: chunk.join(',') }),
+          VALUATION_CHUNK_TIMEOUT_MS,
+          VALUATION_CHUNK_TIMEOUT_MESSAGE
+        ))
+      )
+    } catch (e) {
+      lastError = e instanceof Error ? e : new Error(String(e))
+      // The reporter is unreachable: the remaining chunks would each wait for a timeout.
+      // (a chunk that hit its own deadline counts too: the next would wait just as long)
+      if (
+        e instanceof TradeApiUnavailableError ||
+        isTradeApiOutage(e) ||
+        (e instanceof Error && e.message === VALUATION_CHUNK_TIMEOUT_MESSAGE)
+      ) {
+        break
+      }
+    }
   }
-  return aggregated
+  if (lastError && aggregated.length === 0) throw lastError
+  return { valuations: aggregated, partial: lastError !== null }
 }
 
 const ensureSelections = () => {
@@ -259,22 +296,36 @@ const ensureSelections = () => {
   // Quote asset selection removed
 }
 
-const loadAccountAssets = async (showLoading = true) => {
+const loadAccountAssets = async (showLoading = true, explicitRefresh = false) => {
   if (!authStore.isAuthenticated || !authStore.account || !activeNetworkConfig.value) {
     state.assets = []
     state.error = ''
+    state.valuationsUnavailable = false
     return
   }
 
+  // Two rules: the interval poll never starts while a load runs (with a slow or hanging
+  // trade reporter a load can outlast the 10 s poll; replacing it each time meant it never
+  // finished). An explicit refresh (button, after a swap) supersedes the running load.
+  if (!showLoading && !explicitRefresh && loadInFlight) return
   const requestId = ++loadToken.value
   if (showLoading) {
     state.isLoading = true
   }
   state.error = ''
+  loadInFlight = true
 
   try {
-    const algod = getAlgodClient(activeNetworkConfig.value)
-    const account = await algod.accountInformation(authStore.account).do()
+    // One algod for holdings and asset params - that of store.state.env, captured with
+    // it: a network switch during this load must not file one chain's data under another.
+    const algod = algodForEnv(store.state)
+    const network = store.state.env
+    // Bounded: a load that never finishes would block every later poll and refresh.
+    const account = await withTimeout(
+      algod.accountInformation(authStore.account).do(),
+      ACCOUNT_LOAD_TIMEOUT_MS,
+      t('common.accountLoadTimeout')
+    )
     if (requestId !== loadToken.value) {
       return
     }
@@ -290,7 +341,7 @@ const loadAccountAssets = async (showLoading = true) => {
       name: managedAlgo?.name ?? 'Algorand',
       symbol: managedAlgo?.symbol ?? managedAlgo?.code ?? 'ALGO',
       code: managedAlgo?.code,
-      network: managedAlgo?.network ?? store.state.env
+      network: managedAlgo?.network ?? network
     })
 
     const accountAssets = Array.isArray(account?.assets) ? account.assets : []
@@ -308,39 +359,24 @@ const loadAccountAssets = async (showLoading = true) => {
         name: managed?.name ?? `#${assetId}`,
         symbol: managed?.symbol ?? managed?.code ?? unitName ?? '',
         code: managed?.code,
-        network: managed?.network ?? store.state.env
+        network: managed?.network ?? network
       })
     }
 
     // Include ALGO (0) as well for valuation so portfolio total reflects it
     const idsForValuation = Array.from(new Set(nextAssets.map((asset) => asset.assetId)))
 
-    // When the trade API is not available for this network, enrich asset
-    // metadata (decimals, name, unit) directly from algod so balances render
-    // correctly. ALGO (0) is always 6 decimals and needs no lookup.
-    if (!isTradeApiConfigured(store.state.env)) {
-      await Promise.allSettled(
-        nextAssets.map(async (row) => {
-          if (row.assetId === 0) return
-          if (assetCatalogById.value.get(row.assetId)) return
-          try {
-            const info = (await algod.getAssetByID(row.assetId).do()) as {
-              params?: { name?: string; unitName?: string; decimals?: number | bigint }
-            }
-            const p = info?.params
-            if (p?.decimals !== undefined) row.decimals = Number(p.decimals)
-            if (p?.name) row.name = p.name
-            if (p?.unitName) row.symbol = p.unitName
-          } catch (e) {
-            console.warn('algod asset lookup failed', row.assetId, e)
-          }
-        })
-      )
-    }
-
+    const describedByValuation = new Set<number>()
+    const sourcedUnitName = new Set<number>()
+    let valuationsFailed = false
     if (idsForValuation.length > 0) {
       try {
-        const valuations = await fetchValuations(idsForValuation)
+        const { valuations, partial: valuationsPartial } = await fetchValuations(idsForValuation)
+        // Partly missing, or an empty answer (reporter warming up) for ids we asked about.
+        // (A network without a reporter has no USD prices at all - nothing "temporary".)
+        valuationsFailed =
+          valuationsPartial || (valuations.length === 0 && isTradeApiConfigured(network))
+        if (requestId !== loadToken.value) return
         const valuationMap = new Map<number, BiatecAsset>()
         valuations.forEach((asset) => {
           valuationMap.set(Number(asset.index), asset)
@@ -354,30 +390,93 @@ const loadAccountAssets = async (showLoading = true) => {
           }
           if (valuation.params?.unitName) {
             row.symbol = valuation.params.unitName
+            sourcedUnitName.add(row.assetId)
           }
           // ALGO is always 6 decimals — never let valuation metadata change it.
           if (row.assetId !== 0 && typeof valuation.params?.decimals === 'number') {
             row.decimals = valuation.params.decimals
+            describedByValuation.add(row.assetId)
           }
           if (typeof valuation.priceUSD === 'number') {
             row.usdPrice = valuation.priceUSD
           }
         })
       } catch (valuationError) {
-        state.error =
-          valuationError instanceof Error ? valuationError.message : String(valuationError)
+        // Trade reporter down (#108): balances stay correct (algod below), only the USD
+        // values are missing - not an error that should replace the portfolio.
+        console.warn('Trader dashboard: USD valuations unavailable', valuationError)
+        valuationsFailed = true
       }
     }
 
+    // Decimals/name/unit of assets neither the catalog nor the reporter described
+    // (reporter not configured, or down) come from algod; account holdings carry no
+    // decimals, and a 0 default shows a 6-decimal balance 10^6 times too large.
+    // ALGO (0) is always 6 decimals and needs no lookup.
+    const needParams = nextAssets.filter(
+      (row) =>
+        row.assetId !== 0 &&
+        !hasKnownDecimals(assetCatalogById.value.get(row.assetId)) &&
+        !describedByValuation.has(row.assetId)
+    )
+    if (needParams.length > 0) {
+      // Blocking on purpose: rendering first would show 0-decimal balances for a moment.
+      // Cached per network for the session, so the 10 s poll does not re-query algod.
+      const params = await fetchAlgodAssetParamsCached(
+        network,
+        algod,
+        needParams.map((row) => row.assetId)
+      )
+      if (requestId !== loadToken.value) return
+      for (const row of needParams) {
+        const p = params.get(row.assetId)
+        if (!p) {
+          // Neither the reporter nor algod: show no balance rather than a guessed scale.
+          row.decimalsUnknown = true
+          continue
+        }
+        row.decimals = p.decimals
+        if (p.name) row.name = p.name
+        if (p.unitName) {
+          row.symbol = p.unitName
+          sourcedUnitName.add(row.assetId)
+        }
+      }
+    }
+
+    // Nothing is registered from a superseded load or after a network switch.
+    if (requestId !== loadToken.value || network !== store.state.env) return
+
+    // Correct placeholders stored without decimals (from algod or the reporter's
+    // valuation, whichever described the asset), so every screen gets them right.
+    const corrections = nextAssets.flatMap((row) => {
+      const placeholder = assetCatalogById.value.get(row.assetId)
+      if (!placeholder || hasKnownDecimals(placeholder) || row.decimalsUnknown) return []
+      if (!describedByValuation.has(row.assetId) && !needParams.includes(row)) return []
+      return [
+        {
+          assetId: row.assetId,
+          network: network,
+          name: row.name,
+          // Only a unit name a source gave - never the placeholder's own symbol.
+          unitName: sourcedUnitName.has(row.assetId) ? row.symbol : undefined,
+          decimals: row.decimals
+        }
+      ]
+    })
+    if (corrections.length > 0) AssetsService.ensureCustomAssets(corrections)
+
     nextAssets.forEach((row) => {
       const managed = assetCatalogById.value.get(row.assetId)
-      if (managed) {
+      if (managed) row.code = managed.code
+      // A placeholder registered without decimals must not override algod/reporter data.
+      if (managed && hasKnownDecimals(managed)) {
         row.name = managed.name ?? row.name
         row.symbol = managed.symbol ?? row.symbol
         row.code = managed.code
         row.decimals = managed.decimals ?? row.decimals
       }
-      if (row.usdPrice !== undefined) {
+      if (row.usdPrice !== undefined && !row.decimalsUnknown) {
         const balance = Number(row.amount) / 10 ** (row.decimals ?? 0)
         if (Number.isFinite(balance)) {
           row.usdValue = balance * row.usdPrice
@@ -393,6 +492,10 @@ const loadAccountAssets = async (showLoading = true) => {
       return a.name.localeCompare(b.name)
     })
 
+    // A newer load (or a sign-out, or a network switch) took over meanwhile: do not
+    // write this account's rows.
+    if (requestId !== loadToken.value || network !== store.state.env) return
+    state.valuationsUnavailable = valuationsFailed
     state.assets = nextAssets
     await nextTick()
     ensureSelections()
@@ -401,10 +504,13 @@ const loadAccountAssets = async (showLoading = true) => {
       return
     }
     state.error = error instanceof Error ? error.message : String(error)
-    state.assets = []
+    // A failed background load keeps the rows already shown.
+    if (showLoading) state.assets = []
   } finally {
-    if (requestId === loadToken.value && showLoading) {
+    if (requestId === loadToken.value) {
+      // The latest load clears the skeleton, whichever load showed it.
       state.isLoading = false
+      loadInFlight = false
     }
   }
 }
@@ -437,6 +543,12 @@ watch(
   () => authStore.account,
   (account) => {
     if (!account) {
+      // Cancel a load still in flight, or it would write the old account's holdings back.
+      loadToken.value++
+      loadInFlight = false
+      // the cancelled load can no longer clear these
+      state.isLoading = false
+      state.valuationsUnavailable = false
       state.assets = []
       state.error = ''
       selectedFromAssetCode.value = null
@@ -463,7 +575,7 @@ watch(
   () => store.state.refreshAccountBalance,
   (shouldRefresh) => {
     if (shouldRefresh) {
-      void loadAccountAssets(false)
+      void loadAccountAssets(false, true)
       store.state.refreshAccountBalance = false
     }
   }
@@ -590,6 +702,14 @@ onUnmounted(() => {
       </div>
       <Card class="mx-0">
         <template #content>
+          <Message
+            v-if="state.valuationsUnavailable && !state.error"
+            severity="warn"
+            class="mb-3"
+            data-cy="trader-valuations-unavailable"
+          >
+            {{ t('views.traderDashboard.valuationsUnavailable') }}
+          </Message>
           <Message v-if="state.error" severity="error" class="mb-3">
             {{ t('views.traderDashboard.errors.loadFailed', { message: state.error }) }}
           </Message>
@@ -671,7 +791,7 @@ onUnmounted(() => {
                   >
                 </template>
                 <template #body="{ data }">
-                  <span class="text-right block" :title="data.baseAmountRaw.toLocaleString()">{{
+                  <span class="text-right block" :title="data.baseAmountRaw?.toLocaleString()">{{
                     data.amountLabel
                   }}</span>
                 </template>

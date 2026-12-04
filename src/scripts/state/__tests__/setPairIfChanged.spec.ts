@@ -21,6 +21,26 @@ const tAlgo = makeAsset({})
 const usdc = makeAsset({ assetId: 10458941, name: 'USDC', symbol: 'USDC', code: 'USDC' })
 
 describe('setPairIfChanged', () => {
+  // #108: a placeholder registered without decimals (trade reporter down) is replaced in
+  // the registry once the decimals are known; the store pair must take the corrected
+  // object, or the order form keeps refusing and balances keep a 0-decimal scale.
+  it('replaces a decimals placeholder with the corrected asset', () => {
+    const placeholder = makeAsset({
+      assetId: 123,
+      code: 'asa123',
+      decimals: 0,
+      decimalsUnknown: true
+    })
+    const state = { pair: { invert: false, asset: placeholder, currency: tAlgo } as StorePair }
+    const corrected = makeAsset({ assetId: 123, code: 'asa123', decimals: 6 })
+    expect(setPairIfChanged(state, { invert: false, asset: corrected, currency: tAlgo })).toBe(true)
+    expect(state.pair.asset.decimals).toBe(6)
+    // and converges: the same corrected pair again is a no-op
+    expect(
+      setPairIfChanged(state, { invert: false, asset: { ...corrected }, currency: tAlgo })
+    ).toBe(false)
+  })
+
   it('does not touch the store when the pair is semantically identical', () => {
     const state = { pair: { invert: false, asset: usdc, currency: tAlgo } as StorePair }
     const before = state.pair
