@@ -350,6 +350,9 @@ const resolveAssetFromRouteCode = (code?: string): IAsset | undefined => {
 
 const syncStorePairWithRoute = () => {
   if (!route?.params) return
+  // A route of another network is stale (a network switch whose navigation has not landed):
+  // its codes resolved on the new network make another pair (ALGO/ALGO -> tAlgo/tAlgo).
+  if (route.params.network && store.state.env !== route.params.network) return
 
   const routeAsset = resolveAssetFromRouteCode(route.params.assetCode as string | undefined)
   const routeCurrency = resolveAssetFromRouteCode(route.params.currencyCode as string | undefined)
@@ -1129,6 +1132,8 @@ const parseScaledNumber = (value: string | undefined) => {
 
 // The ?shape= the pool link arrived with (applyPoolRangeShape corrects only that one).
 let linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+// applyPoolRangeShape replaced the link's (pre-#110) shape: that query value is not re-applied.
+let linkShapeCorrected = false
 // Whether the current pin came from the route query (applyRouteOverrides clears only that).
 let pinFromRouteQuery = false
 // The pool page whose own bounds were pinned (once per pool, see checkLoad).
@@ -1345,6 +1350,14 @@ const updateRouteQuery = (updates: Record<string, string | undefined>) => {
 // against distribution rebuilds, but it also reverts user moves — so once the user
 // takes over we release the pin and drop low/high from the URL (so it can't re-pin
 // and the URL isn't stale). Cleared synchronously so the current move isn't reverted.
+// A chart selection replaces a pin from the route: the link's low/high leave the query too,
+// or the next query change (a shape or fee pick) would re-apply the old range over it.
+const replaceRoutePinWithChartSelection = () => {
+  if (pinFromRouteQuery && (route.query.low !== undefined || route.query.high !== undefined)) {
+    updateRouteQuery({ low: undefined, high: undefined })
+  }
+  pinFromRouteQuery = false
+}
 const releaseRoutePriceRange = () => {
   if (state.e2eLocked) return
   // Typing/dragging a price is a deliberate edit: late tick stats must not re-center it.
@@ -1370,7 +1383,13 @@ const applyRouteOverrides = () => {
   }
 
   const rawShape = (route.query.shape as string | undefined)?.toLowerCase()
-  if (rawShape && allowedShapeValues.has(rawShape) && state.shape !== rawShape) {
+  const correctedLinkShape = linkShapeCorrected && rawShape === linkShapeAtArrival
+  if (
+    rawShape &&
+    allowedShapeValues.has(rawShape) &&
+    state.shape !== rawShape &&
+    !correctedLinkShape
+  ) {
     state.shape = rawShape as typeof state.shape
   }
 
@@ -1535,6 +1554,9 @@ const applyPoolRangeShape = (low: number, high: number) => {
   const binShape = rawShape === 'focused' || rawShape === 'spread' || rawShape === 'equal'
   const linkShape = rawShape === linkShapeAtArrival
   if (!explicitShape || (binShape && linkShape && decision.shape === 'single')) {
+    // The link's own shape was corrected: the route query still saying it (the shape
+    // watcher's write is async) must not restore it (see applyRouteOverrides).
+    if (explicitShape && decision.shape !== rawShape) linkShapeCorrected = true
     state.shape = decision.shape
   }
 }
@@ -1643,6 +1665,11 @@ const initPriceDecimalsState = () => {
   setChartData()
 }
 const checkLoad = async () => {
+  // The route's network is applied by useRouteParams (ManageLiquidity). Until the route and
+  // the app agree, this page's route is stale: re-applying its network here switched the app
+  // BACK when the header changed the network on a pool page (setChain re-runs checkLoad
+  // before the header's navigation lands).
+  if (route.params.network && store.state.env !== route.params.network) return
   syncStorePairWithRoute()
   // In E2E locked mode, skip any network/state derived overrides
   if (state.e2eLocked) {
@@ -1654,14 +1681,6 @@ const checkLoad = async () => {
     state.minPriceTrade = e2ePool.min
     state.maxPriceTrade = e2ePool.max
     return
-  }
-  if (route.params.network) {
-    if (store.state.env !== route.params.network) {
-      console.log('Setting network to:', route.params.network)
-      store.setChain(
-        route.params.network as 'mainnet-v1.0' | 'voimain-v1.0' | 'testnet-v1.0' | 'dockernet-v1'
-      )
-    }
   }
   if (route.params.ammAppId && store.state.clientConfig) {
     const dummyAddress = 'TESTNTTTJDHIF5PJZUBTTDYYSKLCLM6KXCTWIOOTZJX5HO7263DPPMM2SU'
@@ -1679,16 +1698,22 @@ const checkLoad = async () => {
       defaultSender: dummyAddress,
       defaultSigner: dummyTransactionSigner
     })
+    const poolId = String(route.params.ammAppId)
     const ammPoolState = await biatecClammPoolClient.state.global.getAll()
+    // Another pool was opened meanwhile: this pool's state belongs to no page any more.
+    if (String(route.params.ammAppId) !== poolId) return
     // The pool's arrival is handled ONCE per pool id (shape, width, pin): checkLoad re-runs
     // (sign-in, client config, a decimals correction) must not override what the user did
     // since - their shape, width or edited range (#110).
-    const firstVisit = poolPinnedFor !== String(route.params.ammAppId)
+    const firstVisit = poolPinnedFor !== poolId
     if (firstVisit && ammPoolState && ammPoolState.priceMin && ammPoolState.priceMax) {
-      poolPinnedFor = String(route.params.ammAppId)
+      poolPinnedFor = poolId
       const poolLow = Number(ammPoolState.priceMin) / 1e9
       const poolHigh = Number(ammPoolState.priceMax) / 1e9
+      const precisionBefore = state.precision
       applyPoolRangeShape(poolLow, poolHigh)
+      // A width change: the grid the pin is placed on must be that width's, not the old one.
+      if (state.precision !== precisionBefore && state.midPrice > 0) setChartData()
       if (!activeRouteRange && !pendingRouteRange) {
         // No range in the link: the pool's own bounds are the request, pinned like one (#110) -
         // exact in 'single' / 'wall' (joins exactly this pool; the grid snap used to move an
@@ -1926,7 +1951,7 @@ const fetchData = async () => {
       // to this pair): rebuild it the way an adopted price does.
       if (!state.distribution || !state.ticksCalculated || !state.pricesApplied) {
         const precision = await derivedPrecision()
-        if (precision === null) return
+        if (precision === null || requestToken !== fetchDataToken) return
         state.precision = resolveInitialPrecision(precision, pairKey)
         state.ticksCalculated = false
         setSliderAndTick()
@@ -2090,6 +2115,7 @@ watch(
     // Another pool link: its own arrival (shape, pin). A pin that did not come from the route
     // (the previous pool's own bounds) belongs to the previous pool.
     linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+    linkShapeCorrected = false
     poolPinnedFor = null
     if (!pinFromRouteQuery) {
       pendingRouteRange = null
@@ -4664,17 +4690,17 @@ watch(
       state.maxPrice = Math.max(state.midPrice / visible, range.max)
       state.ticksCalculated = true
       setChartData()
+      replaceRoutePinWithChartSelection()
       pendingRouteRange = { low: range.min, high: range.max }
       exactRouteRange = { low: range.min, high: range.max }
       widenedForRequest = null
-      pinFromRouteQuery = false
       applyRouteBoundsIfReady('liquidity-chart-selection')
       return
     }
+    replaceRoutePinWithChartSelection()
     pendingRouteRange = { low: range.min, high: range.max }
     exactRouteRange = { low: range.min, high: range.max }
     widenedForRequest = null
-    pinFromRouteQuery = false
     applyRouteBoundsIfReady('liquidity-chart-selection')
   }
 )

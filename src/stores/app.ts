@@ -473,11 +473,15 @@ export const useAppStore = defineStore('app', () => {
     }
     let assetFound = false
     let currencyFound = false
+    // An asa<id> code names an asset of the network it was picked on: after a network
+    // switch the route still shows the old page, and the same id is an unrelated asset here.
+    const isIdCode = (code: string) => /^asa-?\d+$/i.test(code.trim())
+    const routeCodeUsable = (code: string) => !(networkChanged && isIdCode(code))
     if (route?.params?.assetCode && route?.params?.assetCode != '') {
       const assetCode = route.params.assetCode as string
-      const asset = AssetsService.getAssets().filter(
-        (n) => n.network == chain && n.code == assetCode
-      )[0]
+      const asset = routeCodeUsable(assetCode)
+        ? AssetsService.getAssets().filter((n) => n.network == chain && n.code == assetCode)[0]
+        : undefined
       if (asset) {
         // Through setPairIfChanged (anti-freeze rule 2), not an in-place swap watchers miss.
         setPairIfChanged(state, { ...state.pair, asset })
@@ -491,9 +495,9 @@ export const useAppStore = defineStore('app', () => {
     }
     if (route?.params?.currencyCode && route?.params?.currencyCode != '') {
       const currencyCode = route.params.currencyCode as string
-      const currency = AssetsService.getAssets().filter(
-        (n) => n.network == chain && n.code == currencyCode
-      )[0]
+      const currency = routeCodeUsable(currencyCode)
+        ? AssetsService.getAssets().filter((n) => n.network == chain && n.code == currencyCode)[0]
+        : undefined
       if (currency) {
         setPairIfChanged(state, { ...state.pair, currency })
         state.currencyCode = currency.code
@@ -512,7 +516,7 @@ export const useAppStore = defineStore('app', () => {
     // An asa<id> code names an asset of the network it was picked on: after a network
     // switch the same id is an unrelated asset, so such a code is not kept then.
     const onChain = (code: string) => {
-      if (networkChanged && /^asa-?\d+$/i.test(code.trim())) return undefined
+      if (!routeCodeUsable(code)) return undefined
       const found = AssetsService.getAsset(code, chain)
       return found && found.network === chain ? found : undefined
     }

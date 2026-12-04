@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useAppStore } from '../stores/app'
 import Menubar from 'primevue/menubar'
 import Menu from 'primevue/menu'
@@ -223,6 +223,18 @@ const makeMenu = () => {
               if (switched) {
                 store.setChain(chain)
               }
+              // The codes setChain picked for the new network (the old network's codes name
+              // other or no assets there), read before the old page's watchers run.
+              const env = store.state.env
+              const assetCode = store.state.assetCode
+              const currencyCode = store.state.currencyCode
+              if (switched) {
+                // Let the watchers setChain triggers flush first: a route-query write among
+                // them (the liquidity page's LP fee) navigates on the OLD page, and a later
+                // navigation cancels an earlier one - it cancelled this switch, and the
+                // route watcher then switched the app back to the old network.
+                await nextTick()
+              }
               if (route.name && route.params) {
                 // A pool page names an app of the previous chain: go to the pair page of the
                 // new network instead (the pool id is another app, or none, there).
@@ -231,28 +243,24 @@ const makeMenu = () => {
                     name: 'liquidity-with-assets',
                     params: {
                       lang: route.params.lang,
-                      network: store.state.env,
-                      assetCode: store.state.assetCode,
-                      currencyCode: store.state.currencyCode
+                      network: env,
+                      assetCode,
+                      currencyCode
                     }
                   })
                   return
                 }
-                // The codes setChain picked for the new network (the old network's codes name
-                // other or no assets there).
                 router.replace({
                   name: route.name as string,
                   params: {
                     ...route.params,
-                    network: store.state.env,
-                    ...(route.params.assetCode ? { assetCode: store.state.assetCode } : {}),
-                    ...(route.params.currencyCode ? { currencyCode: store.state.currencyCode } : {})
+                    network: env,
+                    ...(route.params.assetCode ? { assetCode } : {}),
+                    ...(route.params.currencyCode ? { currencyCode } : {})
                   }
                 })
               } else {
-                router.push(
-                  `/${store.state.env}/${store.state.assetCode}/${store.state.currencyCode}`
-                )
+                router.push(`/${env}/${assetCode}/${currencyCode}`)
               }
             }
           }

@@ -32,7 +32,9 @@ export const poolLinkShape = (
   high: number,
   tickType?: TickType
 ): { shape: 'wall' | 'single' } | { shape: 'focused'; tickType: TickType } => {
-  if (!(high > low)) return { shape: 'wall' }
+  // A wall is one positive finite price; NaN / inverted / zero bounds are no wall.
+  if (low === high && Number.isFinite(low) && low > 0) return { shape: 'wall' }
+  if (!(high > low) || !Number.isFinite(low) || !Number.isFinite(high)) return { shape: 'single' }
   const candidates: readonly TickType[] = tickType ? [tickType] : TICK_TYPES
   const width = candidates.find((type) => isOneBin(low, high, type))
   return width ? { shape: 'focused', tickType: width } : { shape: 'single' }

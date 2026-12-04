@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test'
-import { prepare, TESTNET } from './helpers/app'
+import { test, expect, type Page } from '@playwright/test'
+import { MAINNET, prepare, switchNetwork, TESTNET } from './helpers/app'
 
 /**
  * Regression test for the CODE_HANG freeze on the liquidity pages.
@@ -291,5 +291,68 @@ test.describe('a decimals placeholder is corrected without a navigation loop', (
     await page.waitForTimeout(4000)
     const navCount = await page.evaluate(() => window.__navCount ?? 0)
     expect(navCount, `router performed ${navCount} history updates — loop`).toBeLessThan(10)
+  })
+})
+
+// Anti-freeze rule 5 (#110): routes the outage follow-ups touched settle.
+test.describe('#110 routes settle without a redirect loop', () => {
+  const countNavigations = async (page: Page) => {
+    await page.addInitScript(() => {
+      window.__navCount = 0
+      for (const fn of ['pushState', 'replaceState'] as const) {
+        const original = history[fn].bind(history)
+        history[fn] = ((...args: Parameters<History['pushState']>) => {
+          window.__navCount = (window.__navCount ?? 0) + 1
+          return original(...args)
+        }) as History['pushState']
+      }
+    })
+  }
+  const expectSettled = async (page: Page) => {
+    await page.waitForTimeout(4000)
+    const before = await page.evaluate(() => window.__navCount ?? 0)
+    await page.waitForTimeout(3000)
+    const after = await page.evaluate(() => window.__navCount ?? 0)
+    expect(after - before, 'history keeps changing - redirect loop').toBe(0)
+    expect(after, `router performed ${after} history updates`).toBeLessThan(15)
+  }
+
+  test('an alias code (USDC on mainnet) settles', async ({ page }) => {
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/asa971384592/USDC`, {
+      waitUntil: 'domcontentloaded'
+    })
+    await expectSettled(page)
+  })
+
+  test('a network switch from a pool page settles', async ({ page }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/vote/ALGO/3136517663/add`, {
+      waitUntil: 'domcontentloaded'
+    })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    // The new network's pair page, with two different assets (the stale pool route's
+    // ALGO/ALGO resolved on testnet made tAlgo/tAlgo).
+    const match = /\/liquidity\/testnet-v1\.0\/([^/?]+)\/([^/?]+)/.exec(page.url())
+    expect(match, page.url()).not.toBeNull()
+    expect(match![1]!.toLowerCase()).not.toBe(match![2]!.toLowerCase())
+  })
+
+  test('a switch from a pair whose codes do not exist on the target network settles', async ({
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/vote/ALGO`, { waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    expect(page.url()).not.toContain('/vote/')
   })
 })

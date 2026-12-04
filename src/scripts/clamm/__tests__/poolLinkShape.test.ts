@@ -6,6 +6,12 @@ describe('poolLinkShape (#110)', () => {
     expect(poolLinkShape(1.5, 1.5)).toEqual({ shape: 'wall' })
   })
 
+  it('invalid or inverted bounds are not a wall', () => {
+    expect(poolLinkShape(2000, 1000)).toEqual({ shape: 'single' })
+    expect(poolLinkShape(Number.NaN, 5)).toEqual({ shape: 'single' })
+    expect(poolLinkShape(0, 0)).toEqual({ shape: 'single' })
+  })
+
   it('a pool that is exactly one bin of a width opens focused on that width', () => {
     // wide bins 1000-2000-5000
     expect(poolLinkShape(1000, 2000)).toEqual({ shape: 'focused', tickType: 'wide' })

@@ -198,6 +198,14 @@ the tab. Every change must respect these rules:
    `replaceState` and fails when a navigation performs unbounded history updates.
    When you touch routing, pair ordering, network switching, or watcher-based pair
    sync, add the new scenario to that spec.
+6. **A network switch from the header must not be undone by the old page.** Between
+   `setChain(new)` and the landing of the header's navigation the route still names the
+   OLD network. The header therefore reads the new codes right after `setChain`, lets the
+   watcher flush run (`await nextTick()`: a route-query write there would otherwise start
+   the later navigation and cancel the switch), then navigates. Page code that syncs from
+   the route (`AddLiquidity`'s `checkLoad` / `syncStorePairWithRoute`) ignores a route
+   whose `network` differs from `store.state.env`, and never calls `setChain` itself:
+   `useRouteParams` owns route -> network (it switched the app back before).
 
 ### Styling
 
