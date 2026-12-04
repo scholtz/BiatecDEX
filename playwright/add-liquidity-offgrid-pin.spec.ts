@@ -179,3 +179,30 @@ test('a pool link outside the grid window lands on its own bins, not an edge bin
     )
     .toBe('ok')
 })
+
+// Review (#110): a link to an existing pool whose bounds are off this width's grid must fund
+// THAT pool - it opens in 'single' with the exact bounds instead of being placed on bins.
+test('a pool link with off-grid bounds opens in single on the exact pool range', async ({
+  page
+}) => {
+  test.setTimeout(180_000)
+  await prepare(page, { bypassAuth: true })
+  await page.addInitScript(() => {
+    window.Cypress = {}
+  })
+  await proxyTradeApi(page)
+  await page.goto(
+    `/en/liquidity/${MAINNET}/vote/ALGO/3136517663/add?tick=wide&shape=focused&low=0.14&high=0.16`,
+    { waitUntil: 'domcontentloaded' }
+  )
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const s = window.__ADD_LIQUIDITY_DEBUG?.state
+          return s ? `${s.shape}:${s.minPriceTrade}:${s.maxPriceTrade}` : 'loading'
+        }),
+      { timeout: 90_000 }
+    )
+    .toBe('single:0.14:0.16')
+})

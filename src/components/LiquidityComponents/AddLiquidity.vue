@@ -1124,6 +1124,10 @@ const parseScaledNumber = (value: string | undefined) => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+// Set by a route-query request until it is placed: only the link itself may switch an off-grid
+// pool link to 'single' - never a later re-placement after the user chose a shape.
+let routePoolLinkPending = false
+let lastRouteLinkKey: string | null = null
 // The request the grid window was last widened for (see applyRouteBoundsIfReady).
 let widenedForRequest: string | null = null
 // 'single' / 'wall' fund exactly the requested bounds; the bin shapes fund whole grid bins.
@@ -1199,11 +1203,17 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
       (hasLow && (low as number) < windowLow) || (hasHigh && (high as number) > windowHigh)
     if (outside && widenedForRequest !== requestKey) {
       widenedForRequest = requestKey
-      if (hasLow) state.minPrice = Math.min(state.minPrice, low as number)
-      if (hasHigh) state.maxPrice = Math.max(state.maxPrice, high as number)
-      setChartData()
-      // Applied by the re-entry (pending cleared) - or still pending until the grid exists.
-      return
+      const nextMin = hasLow ? Math.min(state.minPrice, low as number) : state.minPrice
+      const nextMax = hasHigh ? Math.max(state.maxPrice, high as number) : state.maxPrice
+      // Only a real widening rebuilds the grid (and re-enters here); a window already that wide
+      // (grid cut by the boundary cap) falls through and places the request on what exists.
+      if (nextMin !== state.minPrice || nextMax !== state.maxPrice) {
+        state.minPrice = nextMin
+        state.maxPrice = nextMax
+        setChartData()
+        // Applied by the re-entry (pending cleared) - or still pending until the grid exists.
+        return
+      }
     }
   }
 
@@ -1245,6 +1255,21 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
     // re-applying the same request (route re-read, shape change) gives the same result, so
     // nothing re-asserts an off-grid value against the grid snap (that froze the tab).
     // 'single' / 'wall' fund exactly the requested bounds and keep them.
+    // A link to an EXISTING pool (pool id in the route) whose bounds are not grid boundaries
+    // of this width (e.g. a legacy 536-2140 pool) is opened in 'single', which funds exactly
+    // that pool - placing it on the grid would fund other pools instead.
+    const onGrid = (value: number | undefined, values: Array<{ toNumber: () => number }>) =>
+      typeof value !== 'number' ||
+      values.some((v) => Math.abs(v.toNumber() - value) <= Math.abs(value) * 1e-9)
+    if (
+      routePoolLinkPending &&
+      !pinFundsExactBounds() &&
+      route.params.ammAppId &&
+      exactRouteRange &&
+      (!onGrid(exactRouteRange.low, dist.min) || !onGrid(exactRouteRange.high, dist.max))
+    ) {
+      state.shape = 'single'
+    }
     if (!pinFundsExactBounds()) {
       if (hasLow) low = dist.min[nextLow]!.toNumber()
       if (hasHigh) high = dist.max[nextHigh]!.toNumber()
@@ -1274,6 +1299,7 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
   state.ticksCalculated = true
 
   if (gridReady) {
+    routePoolLinkPending = false
     if (state.prices[0] !== nextLow || state.prices[1] !== nextHigh) {
       state.prices = [nextLow, nextHigh]
       didMutate = true
@@ -1341,6 +1367,12 @@ const applyRouteOverrides = () => {
     // A genuine inbound request: its bounds are the exact ones (re-assertions are not).
     exactRouteRange = { low, high }
     widenedForRequest = null
+    // Only a NEW link (other bounds / pool) - this also runs for every ?shape= write.
+    const linkKey = `${String(route.params.ammAppId ?? '')}|${low}|${high}`
+    if (linkKey !== lastRouteLinkKey) {
+      lastRouteLinkKey = linkKey
+      routePoolLinkPending = true
+    }
     applyRouteBoundsIfReady('route-query')
   } else {
     pendingRouteRange = null
@@ -2105,6 +2137,7 @@ watch(
     // kept for that); an unpinned off-grid range moves onto the bins a bin shape funds.
     if (exactRouteRange && activeRouteRange) {
       pendingRouteRange = { ...exactRouteRange }
+      widenedForRequest = null
       applyRouteBoundsIfReady('shape-change')
     } else if (!pinFundsExactBounds()) {
       snapMinPriceToGrid()
@@ -2160,7 +2193,10 @@ watch(
       targetLow !== undefined &&
       Math.abs(state.minPriceTrade - targetLow) > ROUTE_ENFORCE_TOLERANCE
     ) {
-      pendingRouteRange = { low: targetLow, high: targetHigh }
+      // Re-placed from the exact request (activeRouteRange may already be grid-placed).
+      pendingRouteRange = exactRouteRange
+        ? { ...exactRouteRange }
+        : { low: targetLow, high: targetHigh }
       applyRouteBoundsIfReady('min-enforce')
       return
     }
@@ -2238,7 +2274,10 @@ watch(
       targetHigh !== undefined &&
       Math.abs(state.maxPriceTrade - targetHigh) > ROUTE_ENFORCE_TOLERANCE
     ) {
-      pendingRouteRange = { low: targetLow, high: targetHigh }
+      // Re-placed from the exact request (activeRouteRange may already be grid-placed).
+      pendingRouteRange = exactRouteRange
+        ? { ...exactRouteRange }
+        : { low: targetLow, high: targetHigh }
       applyRouteBoundsIfReady('max-enforce')
       return
     }
@@ -4264,7 +4303,11 @@ const setSliderAndTick = () => {
     const routeLow = typeof activeRouteRange?.low === 'number' ? activeRouteRange.low : undefined
     const routeHigh = typeof activeRouteRange?.high === 'number' ? activeRouteRange.high : undefined
     if (routeLow !== undefined || routeHigh !== undefined) {
-      pendingRouteRange = { low: routeLow, high: routeHigh }
+      // A grid rebuild places the EXACT request again (activeRouteRange may already be placed
+      // on the previous grid's bins).
+      pendingRouteRange = exactRouteRange
+        ? { ...exactRouteRange }
+        : { low: routeLow, high: routeHigh }
       applyRouteBoundsIfReady('set-slider-active-route')
       if (state.ticksCalculated) {
         initPriceDecimalsState()
