@@ -2171,6 +2171,20 @@ const loadBalances = async (background = false) => {
   })
   return balancesLoadingPromises[key]
 }
+// A pair side registered as a decimals placeholder shows no balance (#110); once a source
+// corrects it in the registry, load the balances with the real scale. Not immediate (rule
+// 7), and loadBalances writes only form state - never the registry - so it cannot loop.
+watch(
+  () => {
+    void AssetsService.customAssetsVersion.value
+    return [store.state.assetCode, store.state.currencyCode]
+      .map((code) => AssetsService.getAsset(code, store.state.env)?.decimalsUnknown === true)
+      .join('|')
+  },
+  (now, before) => {
+    if (before.includes('true') && now !== before) void loadBalances()
+  }
+)
 // The deposit inputs' maximum applies only with a signed-in account whose balances are known.
 const balancesReady = computed(() => !!authStore.account && state.balancesLoaded)
 
@@ -2311,7 +2325,11 @@ const doLoadBalances = async (background: boolean) => {
     let currencyInitializedFromZero = false
 
     if (currentAsset) {
-      const assetBalance = getBalanceForAsset(currentAsset.assetId, currentAsset.decimals)
+      // Unknown decimals (#110): neither shown nor pre-filled with a guessed scale - the
+      // correction reloads the balances.
+      const assetBalance = currentAsset.decimalsUnknown
+        ? 0
+        : getBalanceForAsset(currentAsset.assetId, currentAsset.decimals)
       log(`Setting state.balanceAsset to ${assetBalance}`)
       state.balanceAsset = assetBalance
       // Only set depositAssetAmount to balance if it's currently 0 (initial load)
@@ -2331,7 +2349,12 @@ const doLoadBalances = async (background: boolean) => {
       }
 
       // Show warning if balance is 0 and asset is not ALGO (might need opt-in)
-      if (!background && assetBalance === 0 && currentAsset.assetId !== 0) {
+      if (
+        !background &&
+        assetBalance === 0 &&
+        currentAsset.assetId !== 0 &&
+        !currentAsset.decimalsUnknown
+      ) {
         console.warn(
           `⚠️ Zero balance for ${currentAsset.name} (${currentAsset.code}). If you own this asset, your account may not be opted-in.`
         )
@@ -2350,7 +2373,9 @@ const doLoadBalances = async (background: boolean) => {
       }
     }
     if (currentCurrency) {
-      const currencyBalance = getBalanceForAsset(currentCurrency.assetId, currentCurrency.decimals)
+      const currencyBalance = currentCurrency.decimalsUnknown
+        ? 0
+        : getBalanceForAsset(currentCurrency.assetId, currentCurrency.decimals)
       log(`Setting state.balanceCurrency to ${currencyBalance}`)
       state.balanceCurrency = currencyBalance
       // Only set depositCurrencyAmount to balance if it's currently 0 (initial load)

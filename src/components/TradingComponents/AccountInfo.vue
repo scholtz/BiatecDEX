@@ -9,6 +9,7 @@ import { useI18n } from 'vue-i18n'
 
 import AlgorandAddress from '@/components/AlgorandAddress.vue'
 
+import { formatAssetAmount } from '@/scripts/asset/formatAssetAmount'
 import formatNumber from '@/scripts/asset/formatNumber'
 import { AssetsService } from '@/service/AssetsService'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
@@ -195,16 +196,7 @@ const optIn = async (assetId: number) => {
             v-if="state.assetOptedIn"
             v-tooltip.top="t('tooltips.wallet.balance')"
           >
-            {{
-              formatNumber(
-                state.assetBalance,
-                store.state.pair.asset.decimals,
-                undefined,
-                true,
-                undefined,
-                store.state.pair.asset.symbol
-              )
-            }}
+            {{ formatAssetAmount(state.assetBalance, store.state.pair.asset) }}
           </div>
           <div class="w-full md:col-span-4 min-w-0 pl-2" v-else>
             <Button
@@ -230,16 +222,7 @@ const optIn = async (assetId: number) => {
             v-if="state.currencyOptedIn"
             v-tooltip.top="t('tooltips.wallet.balance')"
           >
-            {{
-              formatNumber(
-                state.currencyBalance,
-                store.state.pair.currency.decimals,
-                undefined,
-                true,
-                undefined,
-                store.state.pair.currency.symbol
-              )
-            }}
+            {{ formatAssetAmount(state.currencyBalance, store.state.pair.currency) }}
           </div>
           <div class="w-full md:col-span-4 min-w-0 pl-2" v-else>
             <Button
