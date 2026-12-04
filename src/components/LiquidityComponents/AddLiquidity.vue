@@ -1680,17 +1680,16 @@ const checkLoad = async () => {
       defaultSigner: dummyTransactionSigner
     })
     const ammPoolState = await biatecClammPoolClient.state.global.getAll()
-    if (ammPoolState && ammPoolState.priceMin && ammPoolState.priceMax) {
+    // The pool's arrival is handled ONCE per pool id (shape, width, pin): checkLoad re-runs
+    // (sign-in, client config, a decimals correction) must not override what the user did
+    // since - their shape, width or edited range (#110).
+    const firstVisit = poolPinnedFor !== String(route.params.ammAppId)
+    if (firstVisit && ammPoolState && ammPoolState.priceMin && ammPoolState.priceMax) {
+      poolPinnedFor = String(route.params.ammAppId)
       const poolLow = Number(ammPoolState.priceMin) / 1e9
       const poolHigh = Number(ammPoolState.priceMax) / 1e9
       applyPoolRangeShape(poolLow, poolHigh)
-      if (
-        !activeRouteRange &&
-        !pendingRouteRange &&
-        poolPinnedFor !== String(route.params.ammAppId)
-      ) {
-        // Once per pool page: a range the user edited later is not replaced on a re-run.
-        poolPinnedFor = String(route.params.ammAppId)
+      if (!activeRouteRange && !pendingRouteRange) {
         // No range in the link: the pool's own bounds are the request, pinned like one (#110) -
         // exact in 'single' / 'wall' (joins exactly this pool; the grid snap used to move an
         // off-grid pool's bounds to other boundaries), placed on its bin in the bin shapes.
@@ -2088,8 +2087,15 @@ const fetchData = async () => {
 watch(
   () => route.params.ammAppId,
   () => {
-    // Another pool link: its own arrival shape.
+    // Another pool link: its own arrival (shape, pin). A pin that did not come from the route
+    // (the previous pool's own bounds) belongs to the previous pool.
     linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+    poolPinnedFor = null
+    if (!pinFromRouteQuery) {
+      pendingRouteRange = null
+      activeRouteRange = null
+      exactRouteRange = null
+    }
     fetchData()
   }
 )
@@ -4650,26 +4656,19 @@ watch(
         state.showPriceForm = false
         state.pricesApplied = true
       }
-      activeRouteRange = null
-      exactRouteRange = null
-      pendingRouteRange = null
+      // Rebuild the window around the price and the selection, then place the selection like
+      // any request (containing bins in the bin shapes, exact in single / wall; #110) - the
+      // nearest-boundary snap here could add a bin the selection never touches.
       const visible = visibleRangeFactor()
       state.minPrice = Math.min(state.midPrice * visible, range.min)
       state.maxPrice = Math.max(state.midPrice / visible, range.max)
       state.ticksCalculated = true
       setChartData()
-      const dist = state.distribution
-      if (dist?.min?.length && dist?.max?.length) {
-        const lowIdx = findNearestGridIndex(dist.min, range.min)
-        const highIdx = findNearestGridIndex(dist.max, range.max)
-        if (lowIdx !== null && highIdx !== null) {
-          const nextLow = Math.min(lowIdx, highIdx)
-          const nextHigh = Math.max(lowIdx, highIdx)
-          state.prices = [nextLow, nextHigh]
-          state.minPriceTrade = dist.min[nextLow].toNumber()
-          state.maxPriceTrade = dist.max[nextHigh].toNumber()
-        }
-      }
+      pendingRouteRange = { low: range.min, high: range.max }
+      exactRouteRange = { low: range.min, high: range.max }
+      widenedForRequest = null
+      pinFromRouteQuery = false
+      applyRouteBoundsIfReady('liquidity-chart-selection')
       return
     }
     pendingRouteRange = { low: range.min, high: range.max }

@@ -1273,8 +1273,9 @@ warns. Known limit: age uses the browser clock, so a clock > 60 s ahead shows a 
 - **Setting**: `store.state.chartProvider` (`'biatec' | 'vestige'`, default `'biatec'`). It is the only persisted
   store setting: read from `localStorage['biatecdex.chartProvider']` when the store is created (only the two known
   values are accepted, storage errors are swallowed) and written ONLY by `setChartProvider()` (`stores/app.ts`).
-  No store watcher: `resetConfiguration` replaces the state object, which would orphan it (do not switch the reset to
-  `Object.assign`: that would write `pair`, `env` and the clients without `setChain`). Reset clears storage and
+  No store watcher: the preference changes only on a user's choice. `resetConfiguration` resets the state IN PLACE
+  (`freshDefaults()` copies, `pair` through `setPairIfChanged`) and then calls `setChain` for the default network
+  (`forgetNodeConfiguration` first), so the clients and node are rebuilt (#110). Reset clears storage and
   leaves `'biatec'`. The Settings `SelectButton` (trading card, `data-cy="chart-provider-select"`)
   shows the saved preference, disables the providers `chartProvidersForNetwork` lacks, and adds a note
   (`views.settings.chart.fallback` / `noneOnNetwork`) when the chart shows another provider or none.

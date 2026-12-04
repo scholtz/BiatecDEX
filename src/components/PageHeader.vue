@@ -59,6 +59,14 @@ watch(
     makeMenu()
   }
 )
+// The pair written ONCE from both route codes (anti-freeze rules 2 and 8: through
+// setPairIfChanged, never an in-place swap; never a mixed new-asset/old-currency pair).
+const syncPairFromRoute = () => {
+  const network = (route.params.network as string) || store.state.env
+  const asset = AssetsService.getAsset(route.params.assetCode as string, network)
+  const currency = AssetsService.getAsset(route.params.currencyCode as string, network)
+  if (asset && currency) setPairIfChanged(store.state, { ...store.state.pair, asset, currency })
+}
 const setAssetFromRoute = () => {
   console.log('setAssetFromRoute', route.params.assetCode)
   if (route.params.assetCode) {
@@ -69,8 +77,7 @@ const setAssetFromRoute = () => {
     if (asset) {
       store.state.assetCode = asset.code
       store.state.assetName = asset.name
-      // Through setPairIfChanged (anti-freeze rules 2 and 8), not an in-place swap.
-      setPairIfChanged(store.state, { ...store.state.pair, asset })
+      syncPairFromRoute()
     }
   }
   console.log('store.state.pair', store.state.pair)
@@ -92,7 +99,7 @@ const setCurrencyFromRoute = () => {
       if (currency.symbol) {
         store.state.currencySymbol = currency.symbol
       }
-      setPairIfChanged(store.state, { ...store.state.pair, currency })
+      syncPairFromRoute()
     }
   }
   makeMenu()
