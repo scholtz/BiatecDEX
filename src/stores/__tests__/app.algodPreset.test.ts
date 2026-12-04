@@ -53,6 +53,30 @@ describe('algod presets and Localnet (#110)', () => {
     expect(store.state.algodHost).toBe('https://mainnet-api.algonode.cloud')
   })
 
+  // Review: the localnet preset did nothing when already on Localnet.
+  it('the localnet preset restores the localhost node also when already on Localnet', async () => {
+    const { useAppStore, applyAlgodPreset } = await loadStore()
+    const store = useAppStore()
+    store.setChain('dockernet-v1')
+    store.state.algodHost = 'http://10.0.0.5'
+    applyAlgodPreset('localnet')
+    expect(store.state.algodHost).toBe('http://localhost')
+    expect(store.state.algodPort).toBe(4001)
+  })
+
+  // Review: App.vue calls setChain(env) on every sign-in / sign-out - a custom node of the
+  // current network must survive that.
+  it('setChain for the current network keeps a custom node', async () => {
+    const { useAppStore } = await loadStore()
+    const store = useAppStore()
+    store.setChain('dockernet-v1')
+    store.state.algodHost = 'http://10.0.0.5'
+    store.setChain('dockernet-v1')
+    expect(store.state.algodHost).toBe('http://10.0.0.5')
+    store.setChain('mainnet-v1.0')
+    expect(store.state.algodHost).toBe('https://algorand-algod-public.de-4.biatec.io')
+  })
+
   it('the localnet preset switches to Localnet', async () => {
     const { useAppStore, applyAlgodPreset } = await loadStore()
     const store = useAppStore()

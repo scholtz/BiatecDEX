@@ -350,15 +350,24 @@ export const AssetsService = {
         if (v.network === network && v.aliases?.some((a) => a.toLowerCase() === lowered)) return v
       }
       // Never another network's entry (#110): the same code there is a different asset
-      // ('USDC' on mainnet used to resolve to testnet USDC 10458941). Only the native asset
-      // (id 0) is the same on every chain.
-      const native = Object.values(assets).find(
-        (v) =>
+      // ('USDC' on mainnet used to resolve to testnet USDC 10458941). A native-asset code of
+      // another chain ('ALGO' on Voi, 'tAlgo' on mainnet) means asset id 0 - which on the
+      // requested network is ITS native asset (VOI is not ALGO), so that entry is returned.
+      const nativeCodeMatches = Object.entries(assets).some(
+        ([k, v]) =>
           Number(v.assetId) === 0 &&
-          (v.code.toLowerCase() === lowered ||
-            Object.entries(assets).some(([k, e]) => e === v && k.toLowerCase() === lowered))
+          (v.code.toLowerCase() === lowered || k.toLowerCase() === lowered)
       )
-      return native
+      if (!nativeCodeMatches) return undefined
+      return (
+        Object.values(assets).find((v) => Number(v.assetId) === 0 && v.network === network) ??
+        Object.values(assets).find(
+          (v) =>
+            Number(v.assetId) === 0 &&
+            (v.code.toLowerCase() === lowered ||
+              Object.entries(assets).some(([k, e]) => e === v && k.toLowerCase() === lowered))
+        )
+      )
     }
     // direct match first (legacy lookup without a network)
     if (code in assets) return assets[code]

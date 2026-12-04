@@ -1766,6 +1766,16 @@ const fetchData = async () => {
       (state.midPriceSource === 'manual' || state.showPriceForm)
     ) {
       priceLoadedFromProvider = true
+      // The kept price still needs a tick grid when a pair switch cleared it (switching back
+      // to this pair): rebuild it the way an adopted price does.
+      if (!state.distribution || !state.ticksCalculated || !state.pricesApplied) {
+        const precision = await derivedPrecision()
+        if (precision === null) return
+        state.precision = resolveInitialPrecision(precision, pairKey)
+        state.ticksCalculated = false
+        setSliderAndTick()
+        state.pricesApplied = true
+      }
     }
     if (!priceLoadedFromProvider && skipExternalPrice && typeof fallbackMidFromRoute === 'number') {
       state.midPrice = fallbackMidFromRoute
@@ -2198,7 +2208,12 @@ watch(
       .join('|')
   },
   (now, before) => {
-    if (before.includes('true') && now !== before) void loadBalances()
+    if (before.includes('true') && now !== before) {
+      void loadBalances()
+      // A price derived from the placeholder's 0-decimal scale (orderbook fallback) is wrong
+      // too: resolve it again (a manual price is kept - see fetchData).
+      if (state.midPriceSource !== 'manual') fetchData()
+    }
   }
 )
 // The deposit inputs' maximum applies only with a signed-in account whose balances are known.

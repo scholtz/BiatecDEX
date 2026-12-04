@@ -262,15 +262,22 @@ export const useAppStore = defineStore('app', () => {
     { deep: true }
   )
 
+  // The network whose default node was last applied: setChain is also called for the
+  // network already active (App.vue, on every sign-in / sign-out), and that must keep a node
+  // the user set in Settings (#110). Defaults apply only when the network changes.
+  let nodeConfiguredFor: string | null = null
   const setChain = (chain: 'mainnet-v1.0' | 'voimain-v1.0' | 'testnet-v1.0' | 'dockernet-v1') => {
     console.log('setChain', chain)
+    // (state.env too: resetConfiguration replaces the state without telling this closure)
+    const applyNodeDefaults = nodeConfiguredFor !== chain || state.env !== chain
+    nodeConfiguredFor = chain
     state.env = chain
     // Re-point the live trade-data hub connection (see tradeApi.ts/signalrService.ts for the
     // per-network AVMTradeReporter deployments this switches between).
     void signalrService.setNetwork(chain)
     // Test hook: expose the active network so E2E tests can await network switches.
     if (typeof window !== 'undefined') window.__BIATEC_ENV = chain
-    switch (chain) {
+    switch (applyNodeDefaults ? chain : null) {
       case 'mainnet-v1.0':
         state.envName = 'Algorand'
         state.algodHost = 'https://algorand-algod-public.de-4.biatec.io'
@@ -489,10 +496,15 @@ export const applyAlgodPreset = (preset: 'mainnet' | 'localnet') => {
   const app = useAppStore()
   const chain = preset === 'mainnet' ? 'mainnet-v1.0' : 'dockernet-v1'
   if (app.state.env !== chain) app.setChain(chain)
+  // Always written, also when the network was already active (a preset restores its node).
   if (preset === 'mainnet') {
     app.state.algodHost = 'https://mainnet-api.algonode.cloud'
     app.state.algodPort = 443
     app.state.algodToken = ''
+  } else {
+    app.state.algodHost = 'http://localhost'
+    app.state.algodPort = 4001
+    app.state.algodToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   }
 }
 

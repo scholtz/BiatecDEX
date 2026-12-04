@@ -99,6 +99,8 @@ const mapPoolToPairPool = (p: {
 // every selector until a reload. A few times, after the lookup's own 30 s back-off.
 export const UNKNOWN_ASSET_RETRY_MS = 31_000
 export const UNKNOWN_ASSET_MAX_ATTEMPTS = 4
+// One pending retry per network: a newer run (re-load, invalidate) replaces the older chain.
+const pendingUnknownAssetRetry = new Map<string, ReturnType<typeof setTimeout>>()
 
 const registerUnknownPoolAssets = async (
   network: string,
@@ -114,6 +116,12 @@ const registerUnknownPoolAssets = async (
     return !(hasKnownDecimals(known) && known?.network === network)
   })
   if (unknown.length === 0) return
+  // A newer chain for this network supersedes a still-pending older one.
+  const pending = pendingUnknownAssetRetry.get(network)
+  if (pending !== undefined) {
+    clearTimeout(pending)
+    pendingUnknownAssetRetry.delete(network)
+  }
   try {
     // Background: a screen blocking on its own lookups goes first.
     const params = await fetchAlgodAssetParamsCached(network, algod, unknown, {
@@ -131,10 +139,11 @@ const registerUnknownPoolAssets = async (
   }
   // Whatever is still unknown is retried later (the next run filters what got registered).
   if (attempt < UNKNOWN_ASSET_MAX_ATTEMPTS) {
-    setTimeout(
-      () => void registerUnknownPoolAssets(network, algod, pools, attempt + 1),
-      UNKNOWN_ASSET_RETRY_MS
-    )
+    const retry = setTimeout(() => {
+      if (pendingUnknownAssetRetry.get(network) === retry) pendingUnknownAssetRetry.delete(network)
+      void registerUnknownPoolAssets(network, algod, pools, attempt + 1)
+    }, UNKNOWN_ASSET_RETRY_MS)
+    pendingUnknownAssetRetry.set(network, retry)
   }
 }
 

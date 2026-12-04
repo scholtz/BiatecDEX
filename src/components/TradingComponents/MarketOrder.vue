@@ -167,6 +167,15 @@ const executeClick = async (type: 'buy' | 'sell') => {
     ]).finally(() => {
       state.executing = false
     })
+    // The pair changed during the lookup: the quantity and limit price belong to the old
+    // pair - build nothing (the user clicks again on the new pair).
+    if (
+      Number(store.state.pair.asset.assetId) !== Number(pairAsset.assetId) ||
+      Number(store.state.pair.currency.assetId) !== Number(pairCurrency.assetId)
+    ) {
+      toast.add({ severity: 'info', detail: t('common.pairChangedRetry'), life: 6000 })
+      return
+    }
     // An unresolved side first: otherwise the other side's correction would be reported on
     // every click while the store pair waits for both sides (#110).
     if (!resolvedAsset || !resolvedCurrency) {
@@ -192,15 +201,6 @@ const executeClick = async (type: 'buy' | 'sell') => {
         detail: t('common.assetDecimalsCorrected', { asset: corrected[1]!.name }),
         life: 8000
       })
-      return
-    }
-    // The pair changed during the lookup: the quantity and limit price belong to the old
-    // pair - build nothing (the user clicks again on the new pair).
-    if (
-      Number(store.state.pair.asset.assetId) !== Number(pairAsset.assetId) ||
-      Number(store.state.pair.currency.assetId) !== Number(pairCurrency.assetId)
-    ) {
-      toast.add({ severity: 'info', detail: t('common.pairChangedRetry'), life: 6000 })
       return
     }
     currency.decimals = resolvedCurrency.decimals

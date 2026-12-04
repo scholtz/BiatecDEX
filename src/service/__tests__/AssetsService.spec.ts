@@ -52,7 +52,11 @@ describe('AssetsService.getAsset case-insensitive lookup', () => {
   // another chain ("asset pair is not registered", mis-scaled amounts).
   it('never resolves a code to another network entry (native asset excepted)', () => {
     expect(AssetsService.getAsset('VOTE', 'testnet-v1.0')).toBeUndefined()
-    expect(AssetsService.getAsset('tAlgo', 'mainnet-v1.0')?.assetId).toBe(0)
+    // A native code of another chain maps to THIS chain's native asset (VOI is not ALGO).
+    const native = AssetsService.getAsset('tAlgo', 'mainnet-v1.0')
+    expect(native?.assetId).toBe(0)
+    expect(native?.network).toBe('mainnet-v1.0')
+    expect(AssetsService.getAsset('ALGO', 'voimain-v1.0')?.network).toBe('voimain-v1.0')
   })
 
   it('resolves USDC on mainnet to mainnet USDC (31566704, catalog code USD)', () => {
