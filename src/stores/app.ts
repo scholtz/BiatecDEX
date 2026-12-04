@@ -24,7 +24,6 @@ import {
 } from '@/scripts/chart/chartUrl'
 
 const { authStore } = useAVMAuthentication()
-const route = useRoute()
 interface Network2Pool {
   [key: string]: FullConfig[]
 }
@@ -238,6 +237,10 @@ const freshDefaults = (): IState => ({
 
 export const useAppStore = defineStore('app', () => {
   usePrimeVue()
+  // Inside the store setup (Pinia runs it in the app's injection context), not at module
+  // scope: there useRoute() had no app to inject from and returned undefined, so setChain
+  // never saw the route's pair (#110).
+  const route = useRoute()
   let lastTheme = localStorage.getItem('lastTheme')
   if (!lastTheme) lastTheme = 'lara-dark-teal'
   // Nested defaults copied: components mutate pair / arrays in place, which must never

@@ -286,17 +286,32 @@ export function useRouteParams() {
       const needsUpdate = (a?: IAsset) =>
         !!a && (a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env))
       if (!needsUpdate(current?.asset) && !needsUpdate(current?.currency)) return
+      // Only a corrected pair of THIS network is written: during a network switch the codes
+      // still name the previous network's assets (setRoutesVars sets them next).
+      const correct = (a?: IAsset) =>
+        !!a && a.decimalsUnknown !== true && (Number(a.assetId) === 0 || a.network === env)
       const pair = AssetsService.selectPrimaryAsset(
         store.state.assetCode,
         store.state.currencyCode,
         store.state.env
       )
-      // Only a corrected pair of THIS network is written: during a network switch the
-      // codes still name the previous network's assets (setRoutesVars sets them next).
-      const correct = (a?: IAsset) =>
-        !!a && a.decimalsUnknown !== true && (Number(a.assetId) === 0 || a.network === env)
       if (pair && correct(pair.asset) && correct(pair.currency)) {
         setPairIfChanged(store.state, pair as StorePair)
+        return
+      }
+      // One side corrected while the other is still a placeholder: that side is written at
+      // once (by its own id - a placeholder of THIS network only; another network's entry is
+      // left to the codes above, the same id there being an unrelated asset).
+      if (!current?.asset || !current.currency) return
+      const corrected = (side: IAsset): IAsset => {
+        if (side.decimalsUnknown !== true || side.network !== env) return side
+        const entry = AssetsService.getAssetById(BigInt(side.assetId), env)
+        return entry && correct(entry) ? entry : side
+      }
+      const asset = corrected(current.asset)
+      const currency = corrected(current.currency)
+      if (asset !== current.asset || currency !== current.currency) {
+        setPairIfChanged(store.state, { ...current, asset, currency })
       }
     }
   )

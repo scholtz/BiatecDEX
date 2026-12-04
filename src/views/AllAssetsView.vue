@@ -411,6 +411,8 @@ const fetchValuations = async (ids: number[]): Promise<BiatecAsset[]> => {
   const aggregated: BiatecAsset[] = []
   // Each chunk settles on its own (#110): one failing chunk keeps the prices already
   // fetched; the reporter known unreachable stops the rest. Only "every chunk failed" throws.
+  // Partial valuations need no flag of their own: this runs only in the on-chain fallback
+  // (loadAllAssets), which refreshAssetData enters with the liveDataDegraded banner shown.
   // `unknown`: a rejected request carries an untyped reason; it is rethrown unchanged.
   let lastError: unknown = null
   for (let i = 0; i < ids.length; i += chunkSize) {
