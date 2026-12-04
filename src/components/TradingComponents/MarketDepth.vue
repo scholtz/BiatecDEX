@@ -49,7 +49,12 @@ const fetchData = async () => {
     state.fetchingQuotes = false
 
     const midAndRange = calculateMidAndRange(store.state)
-    if (midAndRange) {
+    // With a side's decimals unknown (#108 placeholder) the mid price is mis-scaled: it is
+    // kept for the depth only (shown as '—'), never copied into the order form or the title.
+    if (midAndRange && !pairDecimalsKnown.value) {
+      state.midPrice = midAndRange.midPrice
+      state.midRange = midAndRange.midRange
+    } else if (midAndRange) {
       state.midPrice = midAndRange.midPrice
       state.midRange = midAndRange.midRange
 
@@ -79,7 +84,7 @@ onMounted(async () => {
   store.state.bids = {}
   store.state.offers = {}
   await fetchData()
-  store.state.price = state.midPrice
+  if (pairDecimalsKnown.value) store.state.price = state.midPrice
 })
 watch(
   () => store.state.pair,

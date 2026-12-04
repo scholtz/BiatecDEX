@@ -83,7 +83,7 @@ import {
 import { updateRouteQuery as writeRouteQuery } from '@/scripts/state/routeQueryWriter'
 import type { IAsset } from '@/interface/IAsset'
 import type { RawAssetHolding } from '@/types/algorand'
-import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
+import { isSelfPair, setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { resolvePrecisionChoice } from '@/scripts/state/resolvePrecisionChoice'
 import { buildPairKey } from '@/scripts/state/buildPairKey'
 import AddLiquidityConfirm, {
@@ -365,6 +365,8 @@ const syncStorePairWithRoute = () => {
 
   const routeAsset = resolveAssetFromRouteCode(route.params.assetCode as string | undefined)
   const routeCurrency = resolveAssetFromRouteCode(route.params.currencyCode as string | undefined)
+  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes (#110).
+  if (isSelfPair(routeAsset, routeCurrency)) return
 
   if (routeAsset && store.state.assetCode !== routeAsset.code) {
     store.state.assetCode = routeAsset.code

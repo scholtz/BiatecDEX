@@ -5,7 +5,7 @@ import Menubar from 'primevue/menubar'
 import Menu from 'primevue/menu'
 import Badge from 'primevue/badge'
 import Logo from '../assets/projects/dex.svg?raw'
-import { setPairIfChanged } from '@/scripts/state/setPairIfChanged'
+import { isSelfPair, setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import { AssetsService } from '../service/AssetsService'
 import type { MenuItem } from 'primevue/menuitem'
 import { useRoute, useRouter } from 'vue-router'
@@ -69,7 +69,8 @@ const syncPairFromRoute = () => {
   const network = (route.params.network as string) || store.state.env
   const asset = AssetsService.getAsset(route.params.assetCode as string, network)
   const currency = AssetsService.getAsset(route.params.currencyCode as string, network)
-  if (!asset || !currency) return
+  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes.
+  if (!asset || !currency || isSelfPair(asset, currency)) return
   store.state.assetCode = asset.code
   store.state.assetName = asset.name
   store.state.currencyCode = currency.code
@@ -225,10 +226,14 @@ const makeMenu = () => {
                 await nextTick()
               }
               if (route.name && route.params) {
+                // The network already active: the page stays exactly as it is (the store codes
+                // can lag behind the route while useRouteParams still resolves an asa<id>
+                // code, so writing them back would jump to the previous pair).
+                if (!switched) return
                 // A pool page names an app of the previous chain: go to the new network's pair
                 // page of the same kind instead (the pool id is another app, or none, there) -
                 // the trading screen from a pool swap, the liquidity page otherwise.
-                if (switched && route.params.ammAppId) {
+                if (route.params.ammAppId) {
                   router.replace({
                     name: route.name === 'pool-swap' ? 'tradeWithAssets' : 'liquidity-with-assets',
                     params: {

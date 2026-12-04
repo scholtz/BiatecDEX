@@ -5,7 +5,7 @@ import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import type { IAsset } from '@/interface/IAsset'
-import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
+import { isSelfPair, setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
 import { withTimeout } from '@/scripts/common/withTimeout'
 
@@ -224,6 +224,9 @@ export function useRouteParams() {
     // above was in flight) has already taken over - applying this stale result now would
     // silently revert the store to the wrong pair.
     if (runToken !== latestRunToken) return
+    // An alias and the code it names (USDC/USD) are one asset - no pair: the store keeps its
+    // pair and codes (setPairIfChanged refuses a self-pair too).
+    if (isSelfPair(assetResolved ?? undefined, currencyResolved ?? undefined)) return
 
     if (assetResolved) {
       store.state.assetCode = assetResolved.code
