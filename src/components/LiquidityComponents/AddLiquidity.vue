@@ -1585,7 +1585,12 @@ const checkLoad = async () => {
 // Serializes overlapping fetchData runs (pair switch while a fetch is in flight):
 // only the latest run may write the fetched price / follow up with checkLoad.
 let fetchDataToken = 0
+// Set by the decimals-correction watcher: the next fetchData re-resolves the price even while
+// the price editor is open (the shown price came from a wrong scale).
+let resolvePriceDespiteEditor = false
 const fetchData = async () => {
+  const forceResolve = resolvePriceDespiteEditor
+  resolvePriceDespiteEditor = false
   const requestToken = ++fetchDataToken
   syncStorePairWithRoute()
   const isCypressEnv = typeof window !== 'undefined' && !!window.Cypress
@@ -1763,7 +1768,7 @@ const fetchData = async () => {
     if (
       state.midPriceResolvedPairKey === pairKey &&
       state.midPrice > 0 &&
-      (state.midPriceSource === 'manual' || state.showPriceForm)
+      (state.midPriceSource === 'manual' || (state.showPriceForm && !forceResolve))
     ) {
       priceLoadedFromProvider = true
       // The kept price still needs a tick grid when a pair switch cleared it (switching back
@@ -2198,21 +2203,30 @@ const loadBalances = async (background = false) => {
   return balancesLoadingPromises[key]
 }
 // A pair side registered as a decimals placeholder shows no balance (#110); once a source
-// corrects it in the registry, load the balances with the real scale. Not immediate (rule
-// 7), and loadBalances writes only form state - never the registry - so it cannot loop.
+// corrects it in the registry, load the balances with the real scale. Keyed per asset id,
+// so it fires only when the SAME asset went from unknown to known (not on a pair switch).
+// Not immediate (rule 7); it writes only form state - never the registry - so it cannot loop.
 watch(
   () => {
     void AssetsService.customAssetsVersion.value
-    return [store.state.assetCode, store.state.currencyCode]
-      .map((code) => AssetsService.getAsset(code, store.state.env)?.decimalsUnknown === true)
-      .join('|')
+    return [store.state.assetCode, store.state.currencyCode].map((code) => {
+      const asset = AssetsService.getAsset(code, store.state.env)
+      return asset ? `${asset.assetId}:${asset.decimalsUnknown === true}` : ''
+    })
   },
   (now, before) => {
-    if (before.includes('true') && now !== before) {
-      void loadBalances()
-      // A price derived from the placeholder's 0-decimal scale (orderbook fallback) is wrong
-      // too: resolve it again (a manual price is kept - see fetchData).
-      if (state.midPriceSource !== 'manual') fetchData()
+    const corrected = now.some((side, i) => {
+      const [id, unknown] = side.split(':')
+      const [prevId, prevUnknown] = (before[i] ?? '').split(':')
+      return id !== '' && id === prevId && prevUnknown === 'true' && unknown === 'false'
+    })
+    if (!corrected) return
+    void loadBalances()
+    // A price derived from the placeholder's 0-decimal scale (orderbook fallback) is wrong
+    // too: resolve it again, even with the editor open (a manual price is kept).
+    if (state.midPriceSource !== 'manual') {
+      resolvePriceDespiteEditor = true
+      fetchData()
     }
   }
 )

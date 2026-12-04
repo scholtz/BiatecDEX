@@ -172,6 +172,15 @@ test.describe('add liquidity never reports success without a submission', () => 
       .toBe(0)
     await expect(page.locator('.p-toast-message-success')).toHaveCount(0)
 
+    if (creds) {
+      // Submitting this plan must be refused: an error toast, no review dialog and never a
+      // success toast (the original bug: success without any submission).
+      await page.locator('[data-cy="add-liquidity-submit"]').first().click()
+      await expect(page.locator('.p-toast-message-error').first()).toBeVisible({ timeout: 15_000 })
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(page.locator('.p-toast-message-success')).toHaveCount(0)
+    }
+
     // Correct the price below the range: the VOTE deposit is now placeable.
     await setMidPrice(page, CORRECTED_PRICE)
     await publishChartRange(page)

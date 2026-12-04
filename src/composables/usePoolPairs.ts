@@ -99,15 +99,21 @@ const mapPoolToPairPool = (p: {
 // every selector until a reload. A few times, after the lookup's own 30 s back-off.
 export const UNKNOWN_ASSET_RETRY_MS = 31_000
 export const UNKNOWN_ASSET_MAX_ATTEMPTS = 4
-// One pending retry per network: a newer run (re-load, invalidate) replaces the older chain.
-const pendingUnknownAssetRetry = new Map<string, ReturnType<typeof setTimeout>>()
+// One retry chain per network: a newer run (re-load, invalidate) takes the network's token,
+// and an older chain stops at its next step - also when the runs overlap.
+const unknownAssetChain = new Map<string, number>()
 
 const registerUnknownPoolAssets = async (
   network: string,
   algod: NonNullable<ReturnType<typeof getAlgodClient>>,
   pools: PairPool[],
-  attempt = 1
+  attempt = 1,
+  chain = 0
 ): Promise<void> => {
+  const token = attempt === 1 ? (unknownAssetChain.get(network) ?? 0) + 1 : chain
+  if (attempt === 1) unknownAssetChain.set(network, token)
+  const superseded = () => unknownAssetChain.get(network) !== token
+  if (superseded()) return
   const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter((id) => {
     if (id === 0) return false
     // getAssetById falls back to another network's entry for the same id: only an
@@ -116,12 +122,6 @@ const registerUnknownPoolAssets = async (
     return !(hasKnownDecimals(known) && known?.network === network)
   })
   if (unknown.length === 0) return
-  // A newer chain for this network supersedes a still-pending older one.
-  const pending = pendingUnknownAssetRetry.get(network)
-  if (pending !== undefined) {
-    clearTimeout(pending)
-    pendingUnknownAssetRetry.delete(network)
-  }
   try {
     // Background: a screen blocking on its own lookups goes first.
     const params = await fetchAlgodAssetParamsCached(network, algod, unknown, {
@@ -137,13 +137,12 @@ const registerUnknownPoolAssets = async (
   } catch (error) {
     console.error('usePoolPairs: algod asset metadata lookup failed', network, error)
   }
-  // Whatever is still unknown is retried later (the next run filters what got registered).
-  if (attempt < UNKNOWN_ASSET_MAX_ATTEMPTS) {
-    const retry = setTimeout(() => {
-      if (pendingUnknownAssetRetry.get(network) === retry) pendingUnknownAssetRetry.delete(network)
-      void registerUnknownPoolAssets(network, algod, pools, attempt + 1)
-    }, UNKNOWN_ASSET_RETRY_MS)
-    pendingUnknownAssetRetry.set(network, retry)
+  // Whatever is still unknown is retried later (the next step filters what got registered).
+  if (attempt < UNKNOWN_ASSET_MAX_ATTEMPTS && !superseded()) {
+    setTimeout(
+      () => void registerUnknownPoolAssets(network, algod, pools, attempt + 1, token),
+      UNKNOWN_ASSET_RETRY_MS
+    )
   }
 }
 

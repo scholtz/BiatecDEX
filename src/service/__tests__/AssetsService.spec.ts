@@ -56,7 +56,9 @@ describe('AssetsService.getAsset case-insensitive lookup', () => {
     const native = AssetsService.getAsset('tAlgo', 'mainnet-v1.0')
     expect(native?.assetId).toBe(0)
     expect(native?.network).toBe('mainnet-v1.0')
-    expect(AssetsService.getAsset('ALGO', 'voimain-v1.0')?.network).toBe('voimain-v1.0')
+    // ...but only the ALGO family on Algo-native chains: VOI is not ALGO, 'voi' is not tAlgo.
+    expect(AssetsService.getAsset('ALGO', 'voimain-v1.0')).toBeUndefined()
+    expect(AssetsService.getAsset('voi', 'testnet-v1.0')).toBeUndefined()
   })
 
   it('resolves USDC on mainnet to mainnet USDC (31566704, catalog code USD)', () => {

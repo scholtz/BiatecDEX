@@ -318,6 +318,14 @@ export interface CustomAssetInput {
   isCurrency?: boolean
 }
 
+const ALGO_NATIVE_CODES = new Set(['algo', 'talgo', 'localalgo'])
+const ALGO_NATIVE_NETWORKS = new Set([
+  'mainnet-v1.0',
+  'testnet-v1.0',
+  'dockernet-v1',
+  'aramidmain-v1.0'
+])
+
 export const AssetsService = {
   customAssetsVersion,
   getCurrencies() {
@@ -350,15 +358,12 @@ export const AssetsService = {
         if (v.network === network && v.aliases?.some((a) => a.toLowerCase() === lowered)) return v
       }
       // Never another network's entry (#110): the same code there is a different asset
-      // ('USDC' on mainnet used to resolve to testnet USDC 10458941). A native-asset code of
-      // another chain ('ALGO' on Voi, 'tAlgo' on mainnet) means asset id 0 - which on the
-      // requested network is ITS native asset (VOI is not ALGO), so that entry is returned.
-      const nativeCodeMatches = Object.entries(assets).some(
-        ([k, v]) =>
-          Number(v.assetId) === 0 &&
-          (v.code.toLowerCase() === lowered || k.toLowerCase() === lowered)
-      )
-      if (!nativeCodeMatches) return undefined
+      // ('USDC' on mainnet used to resolve to testnet USDC 10458941). An Algo code of another
+      // Algo-native chain ('tAlgo' on mainnet, 'ALGO' on testnet) means asset id 0, so the
+      // requested network's own native entry is returned.
+      // Only the ALGO family of codes, and only on chains whose native asset IS Algo: 'voi'
+      // on testnet is not a way to say tAlgo, and 'ALGO' on Voi is not VOI.
+      if (!ALGO_NATIVE_CODES.has(lowered) || !ALGO_NATIVE_NETWORKS.has(network)) return undefined
       return (
         Object.values(assets).find((v) => Number(v.assetId) === 0 && v.network === network) ??
         Object.values(assets).find(

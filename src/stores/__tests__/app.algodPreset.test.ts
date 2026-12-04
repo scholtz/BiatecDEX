@@ -77,6 +77,32 @@ describe('algod presets and Localnet (#110)', () => {
     expect(store.state.algodHost).toBe('https://algorand-algod-public.de-4.biatec.io')
   })
 
+  // Review: the preset changed only the host fields; the Biatec clients built from
+  // state.algorand stayed on the network's default node.
+  it('a preset rebuilds the clients on the preset node', async () => {
+    const { useAppStore, applyAlgodPreset } = await loadStore()
+    const { AlgorandClient } = await import('@algorandfoundation/algokit-utils')
+    const store = useAppStore()
+    store.setChain('testnet-v1.0')
+    const fromConfig = vi.spyOn(AlgorandClient, 'fromConfig')
+    applyAlgodPreset('mainnet')
+    const last = fromConfig.mock.calls.at(-1)?.[0]
+    expect(last?.algodConfig?.server).toBe('https://mainnet-api.algonode.cloud')
+  })
+
+  // Review (pre-existing): every setChain registered one more lastRoundOffset watcher.
+  it('setChain does not add a watcher per call', async () => {
+    const { useAppStore } = await loadStore()
+    const store = useAppStore()
+    store.setChain('testnet-v1.0')
+    const setWindow = vi.fn()
+    for (let i = 0; i < 5; i++) store.setChain('testnet-v1.0')
+    if (store.state.algorand) store.state.algorand.setDefaultValidityWindow = setWindow
+    store.state.lastRoundOffset = (store.state.lastRoundOffset ?? 100) + 1
+    await new Promise((r) => setTimeout(r, 0))
+    expect(setWindow.mock.calls.length).toBeLessThanOrEqual(1)
+  })
+
   it('the localnet preset switches to Localnet', async () => {
     const { useAppStore, applyAlgodPreset } = await loadStore()
     const store = useAppStore()

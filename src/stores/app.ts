@@ -266,7 +266,21 @@ export const useAppStore = defineStore('app', () => {
   // network already active (App.vue, on every sign-in / sign-out), and that must keep a node
   // the user set in Settings (#110). Defaults apply only when the network changes.
   let nodeConfiguredFor: string | null = null
-  const setChain = (chain: 'mainnet-v1.0' | 'voimain-v1.0' | 'testnet-v1.0' | 'dockernet-v1') => {
+  // One watcher for the store's lifetime (it used to be added again on every setChain).
+  watch(
+    () => state.lastRoundOffset,
+    () => {
+      state.algorand?.setDefaultValidityWindow(state.lastRoundOffset)
+    }
+  )
+  /**
+   * `node`: an algod to use instead of the network default (Settings' presets) - applied
+   * before the AlgorandClient and the Biatec clients are built, so they use it too.
+   */
+  const setChain = (
+    chain: 'mainnet-v1.0' | 'voimain-v1.0' | 'testnet-v1.0' | 'dockernet-v1',
+    node?: { host: string; port: number; token: string }
+  ) => {
     console.log('setChain', chain)
     // (state.env too: resetConfiguration replaces the state without telling this closure)
     const applyNodeDefaults = nodeConfiguredFor !== chain || state.env !== chain
@@ -317,6 +331,11 @@ export const useAppStore = defineStore('app', () => {
         state.indexerToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
         break
     }
+    if (node) {
+      state.algodHost = node.host
+      state.algodPort = node.port
+      state.algodToken = node.token
+    }
     state.algorand = AlgorandClient.fromConfig({
       algodConfig: {
         server: state.algodHost,
@@ -332,12 +351,6 @@ export const useAppStore = defineStore('app', () => {
     state.algorand.setDefaultValidityWindow(state.lastRoundOffset)
     // testnet Config/Identity/PP  741107917n 741107914n 741107916n
     //Config/Identity/PP 21180n 21178n 21179n
-    watch(
-      () => state.lastRoundOffset,
-      () => {
-        state.algorand?.setDefaultValidityWindow(state.lastRoundOffset)
-      }
-    )
 
     let account = authStore.account
     if (!account) account = 'TESTNTTTJDHIF5PJZUBTTDYYSKLCLM6KXCTWIOOTZJX5HO7263DPPMM2SU' // dummy address with balance on every network
@@ -483,31 +496,33 @@ export const useAppStore = defineStore('app', () => {
 })
 
 /**
- * Set and persist the trader chart provider - the only writer of the preference. A store
- * watcher would not do: resetConfiguration replaces `state` with a new object, which a
- * watcher bound to the original object no longer sees.
- */
-/**
  * Settings' algod presets. Each is a node of one network, so the network switches with it:
  * pointing algod at another chain while `env` stayed put filed one chain's data under the
- * other (#110). setChain applies the network's default node first, the preset's node after.
+ * other (#110). The node goes through setChain, so the AlgorandClient and the Biatec
+ * clients are rebuilt on it (also when the network was already active).
  */
 export const applyAlgodPreset = (preset: 'mainnet' | 'localnet') => {
   const app = useAppStore()
-  const chain = preset === 'mainnet' ? 'mainnet-v1.0' : 'dockernet-v1'
-  if (app.state.env !== chain) app.setChain(chain)
-  // Always written, also when the network was already active (a preset restores its node).
   if (preset === 'mainnet') {
-    app.state.algodHost = 'https://mainnet-api.algonode.cloud'
-    app.state.algodPort = 443
-    app.state.algodToken = ''
+    app.setChain('mainnet-v1.0', {
+      host: 'https://mainnet-api.algonode.cloud',
+      port: 443,
+      token: ''
+    })
   } else {
-    app.state.algodHost = 'http://localhost'
-    app.state.algodPort = 4001
-    app.state.algodToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    app.setChain('dockernet-v1', {
+      host: 'http://localhost',
+      port: 4001,
+      token: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    })
   }
 }
 
+/**
+ * Set and persist the trader chart provider - the only writer of the preference (explicit,
+ * not a store watcher: resetConfiguration also writes state, and the preference must only
+ * change on a user's choice).
+ */
 export const setChartProvider = (provider: ChartProvider) => {
   const app = useAppStore()
   if (app.state.chartProvider !== provider) app.state.chartProvider = provider
@@ -518,7 +533,8 @@ export const setChartProvider = (provider: ChartProvider) => {
 export const resetConfiguration = () => {
   localStorage.clear()
   const app = useAppStore()
-  app.state = { ...defaultState }
+  // In place: replacing app.state orphaned the object setChain and the watchers hold.
+  Object.assign(app.state, defaultState)
 
   console.log('state is at default')
 }
