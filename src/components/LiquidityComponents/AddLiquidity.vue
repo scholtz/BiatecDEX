@@ -2443,7 +2443,10 @@ watch(
     })
     if (!corrected) return
     // Signed out there is no balance to load (and loadBalances would clear typed amounts).
-    if (authStore.account) void loadBalances()
+    // Background mode: only the balances, maximum and clamp follow the real scale - the
+    // deposit amounts are the user's (a foreground load fills every 0 with the whole balance,
+    // a deliberate 0 included, and skips the ratio split); Max is enabled on that side again.
+    if (authStore.account) void loadBalances(true)
     // A price derived from the placeholder's 0-decimal scale (the orderbook fallback; the
     // aggregated / on-chain prices do not depend on it) is wrong too: resolve it again,
     // even with the editor open.
@@ -4496,9 +4499,11 @@ const tickTypeLabel = (type: TickType): string => t(`components.addLiquidity.tic
 const tickTypeCount = (type: TickType): number => state.tickTypeStats[type]?.count ?? 0
 const selectTickType = (type: TickType) => {
   precisionIsProvisional = false
-  applyTickPrecision(precisionForTickType(type))
+  applyTickPrecision(precisionForTickType(type), true)
 }
-const applyTickPrecision = (precision: number) => {
+// `userChoice`: a width picked by the user (this panel's buttons, the depth chart), not one
+// arriving with the link itself - only such a choice also drops the link's low/high.
+const applyTickPrecision = (precision: number, userChoice = false) => {
   // A call into here (this panel's buttons, or the depth chart's own control —
   // both funnel through here) is a deliberate choice FOR THE PAIR CURRENTLY ON
   // SCREEN, confirmed BEFORE the `state.precision === precision` early return
@@ -4522,6 +4527,16 @@ const applyTickPrecision = (precision: number) => {
   activeRouteRange = null
   exactRouteRange = null
   pendingRouteRange = null
+  // The user's width over a pin from the link: its low/high leave the query too, or the next
+  // query change (a fee or shape pick, applyRouteOverrides) would pin the old range again
+  // over the new width. A width arriving WITH the link keeps them (applyRouteOverrides
+  // places them on that width's grid).
+  if (userChoice && pinFromRouteQuery) {
+    if (route.query.low !== undefined || route.query.high !== undefined) {
+      updateRouteQuery({ low: undefined, high: undefined })
+    }
+    pinFromRouteQuery = false
+  }
   // Rebuild the distribution for the new precision, then let setSliderAndTick
   // (ticksCalculated=false) re-center the range on that fresh grid.
   state.ticksCalculated = false
@@ -4586,7 +4601,11 @@ watch(
     if (typeof precision !== 'number' || state.e2eLocked) return
     // A different width arriving through the store (depth chart pick, route) is a choice.
     if (precision !== state.precision) precisionIsProvisional = false
-    applyTickPrecision(precision)
+    // From the route (the link's own ?tick=, already in the query) or from the depth chart
+    // (the query follows only after this, through useLiquiditySettingsRoute).
+    const routeTick = parseTickParam(route.query.tick)
+    const fromRoute = routeTick !== null && precisionForTickType(routeTick) === precision
+    applyTickPrecision(precision, !fromRoute)
   }
 )
 

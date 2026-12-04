@@ -309,7 +309,9 @@ test.describe('#110 routes settle without a redirect loop', () => {
     })
   }
   const expectSettled = async (page: Page) => {
-    await page.waitForTimeout(4000)
+    // The page's own one-off query writes (lpFee, then the default tick width once the pool
+    // stats or their timeout resolve it) land within the first seconds; a loop never stops.
+    await page.waitForTimeout(8000)
     const before = await page.evaluate(() => window.__navCount ?? 0)
     await page.waitForTimeout(3000)
     const after = await page.evaluate(() => window.__navCount ?? 0)
@@ -323,6 +325,13 @@ test.describe('#110 routes settle without a redirect loop', () => {
     await page.goto(`/en/liquidity/${MAINNET}/asa971384592/USDC`, {
       waitUntil: 'domcontentloaded'
     })
+    await expectSettled(page)
+  })
+
+  test('an alias and the code of one asset (USDC/USD) settle', async ({ page }) => {
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/USDC/USD`, { waitUntil: 'domcontentloaded' })
     await expectSettled(page)
   })
 

@@ -80,6 +80,20 @@ describe('AssetsService.getAsset case-insensitive lookup', () => {
     }
   })
 
+  it('an alias and the code of the same asset make no pair (USDC/USD on mainnet)', () => {
+    for (const [a, b] of [
+      ['USDC', 'USD'],
+      ['USD', 'USDC'],
+      ['USD', 'USD']
+    ]) {
+      const pair = AssetsService.selectPrimaryAsset(a!, b!, 'mainnet-v1.0')
+      expect(pair.asset).toBeUndefined()
+      expect(pair.currency).toBeUndefined()
+      // no redirect either way (router pair-ordering guard, anti-freeze rule 1)
+      expect(pair.invert).toBe(false)
+    }
+  })
+
   it('keeps the legacy any-network lookup when no network is given', () => {
     expect(AssetsService.getAsset('VOTE')?.name).toBe('VoteCoin')
   })

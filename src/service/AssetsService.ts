@@ -518,6 +518,16 @@ export const AssetsService = {
     // registered" from the pool provider).
     const asset1 = this.getAsset(asset1Code, network)
     const asset2 = this.getAsset(asset2Code, network)
+    // Both codes naming ONE asset (an alias and its code: /USDC/USD on mainnet, #110) is no
+    // pair: no sides, so no caller writes an asset-paired-with-itself pair (and no redirect).
+    if (
+      asset1 &&
+      asset2 &&
+      BigInt(asset1.assetId) === BigInt(asset2.assetId) &&
+      asset1.network === asset2.network
+    ) {
+      return { invert: false, asset: undefined, currency: undefined }
+    }
 
     // Lower rank = stronger claim to be the quote currency. The comparison
     // MUST be antisymmetric: the router's pair-ordering guard redirects

@@ -208,3 +208,34 @@ test('a range inside one bin is placed on exactly that bin', async ({ page }) =>
     )
     .toBe('0.14-0.16')
 })
+
+// Review (#110): a width the user picks replaces a link's range for good - the link's
+// low/high leave the URL, so a later fee or shape change does not pin the old range again.
+test('picking a tick width drops the link range from the URL', async ({ page }) => {
+  test.setTimeout(180_000)
+  await prepare(page, { bypassAuth: true })
+  await page.addInitScript(() => {
+    window.Cypress = {}
+  })
+  await proxyTradeApi(page)
+  await page.goto(
+    `/en/liquidity/${MAINNET}/vote/ALGO/3136517663/add?tick=wide&shape=focused&low=0.1&high=0.2`,
+    { waitUntil: 'domcontentloaded' }
+  )
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const s = window.__ADD_LIQUIDITY_DEBUG?.state
+          return s ? `${s.minPriceTrade}-${s.maxPriceTrade}` : 'loading'
+        }),
+      { timeout: 90_000 }
+    )
+    .toBe('0.1-0.2')
+  await page.locator('[data-cy="tick-type-narrow"]').click()
+  await expect
+    .poll(() => new URL(page.url()).searchParams.get('low'), { timeout: 15_000 })
+    .toBe(null)
+  expect(new URL(page.url()).searchParams.get('high')).toBeNull()
+  expect(new URL(page.url()).searchParams.get('tick')).toBe('narrow')
+})
