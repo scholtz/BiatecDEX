@@ -196,6 +196,9 @@ const loadNetwork = (
   // resolve after the new one's — without this guard its stale result would
   // silently overwrite the fresh graph.
   const generation = ++state.generation
+  // Any new load supersedes an older unknown-asset retry chain of this network (a reload
+  // that succeeds through the reporter makes it pointless).
+  unknownAssetChain.set(network, (unknownAssetChain.get(network) ?? 0) + 1)
   state.loading = true
   state.error = null
 

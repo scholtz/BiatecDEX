@@ -339,7 +339,12 @@ export const AssetsService = {
     // Synthetic per-id slugs: the registry stores them as `asa<id>` but URLs built by
     // the assets/LP dashboards use `asa-<id>` — accept both and resolve by asset id.
     const idMatch = /^asa-?(\d+)$/i.exec(code.trim())
-    if (idMatch) return this.getAssetById(BigInt(idMatch[1]), network)
+    if (idMatch) {
+      const byId = this.getAssetById(BigInt(idMatch[1]), network)
+      // With a network: only that network's entry (getAssetById falls back to any network's
+      // entry for the id, which is a different asset there - #110).
+      return network && byId && byId.network !== network ? undefined : byId
+    }
     const assets = this.getAllAssets()
     const lowered = code.toLowerCase()
     // Registry keys and asset codes can differ ('testnetALGO' → code 'tAlgo',

@@ -41,7 +41,9 @@ const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.o
 
 // Requests that hold the breaker's half-open probe slot: only such a request may free the
 // slot when it ends without an answer (#110) - not just any cancelled request.
-const probeRequests = new WeakSet<object>()
+// (value: the probe's start time - a newer probe admitted after a stuck one is not freed by
+// the stuck one ending)
+const probeRequests = new WeakMap<object, number | null>()
 
 instance.interceptors.request.use(async (cfg) => {
   // A reporter that just failed is skipped for a cooldown, so callers reach their
@@ -51,7 +53,7 @@ instance.interceptors.request.use(async (cfg) => {
   if (origin) {
     const access = tradeApiBreaker.acquire(origin)
     if (access === 'blocked') throw new TradeApiUnavailableError(origin)
-    if (access === 'probe') probeRequests.add(cfg)
+    if (access === 'probe') probeRequests.set(cfg, tradeApiBreaker.currentProbe(origin))
   }
   // endsWith: a reporter served under a path prefix (VITE_TRADE_API_*) matches too.
   if (
@@ -91,7 +93,9 @@ instance.interceptors.response.use(
       // breaker, or a probe answered with a 4xx would keep it half-open.
       else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)
       // Neither (e.g. cancelled): the half-open probe must not hold its slot for 50 s.
-      else if (origin && probeRequests.has(error.config)) tradeApiBreaker.releaseProbe(origin)
+      else if (origin && probeRequests.has(error.config)) {
+        tradeApiBreaker.releaseProbe(origin, probeRequests.get(error.config))
+      }
     }
     return Promise.reject(error)
   }

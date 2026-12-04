@@ -155,6 +155,27 @@ describe('algod presets and Localnet (#110)', () => {
     expect(store.state.pair.asset.code).toBe(defaultAssetCode)
   })
 
+  // Review: a kept currency could also be picked as the default asset (tAlgo/tAlgo).
+  it('a network switch never puts the same asset on both sides', async () => {
+    const { useAppStore } = await loadStore()
+    const store = useAppStore()
+    store.setChain('mainnet-v1.0')
+    store.state.assetCode = 'vote'
+    store.state.currencyCode = 'ALGO'
+    store.setChain('testnet-v1.0')
+    expect(store.state.assetCode).not.toBe(store.state.currencyCode)
+  })
+
+  // Review: after a preset switched the network the pair still held the old network's assets.
+  it('the pair follows a preset network switch', async () => {
+    const { useAppStore, applyAlgodPreset } = await loadStore()
+    const store = useAppStore()
+    store.setChain('mainnet-v1.0')
+    applyAlgodPreset('localnet')
+    expect(store.state.pair.asset.network).toBe('dockernet-v1')
+    expect(store.state.pair.currency.network).toBe('dockernet-v1')
+  })
+
   it('the localnet preset switches to Localnet', async () => {
     const { useAppStore, applyAlgodPreset } = await loadStore()
     const store = useAppStore()

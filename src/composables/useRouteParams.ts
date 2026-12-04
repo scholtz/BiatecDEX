@@ -76,7 +76,10 @@ export function useRouteParams() {
       // navigations used to wait up to 8 s here).
       if (asset && asset.network === network) {
         const placeholderId = Number(asset.assetId)
-        void fetchAlgodAssetParams(algodForEnv(store.state), [placeholderId])
+        // Inside the chain: building the client can throw (bad node settings), which must
+        // not reject findAsset - the placeholder still resolves the route.
+        void Promise.resolve()
+          .then(() => fetchAlgodAssetParams(algodForEnv(store.state), [placeholderId]))
           .then((found) => {
             const params = found.get(placeholderId)
             if (params) {

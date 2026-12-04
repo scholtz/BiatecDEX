@@ -32,6 +32,10 @@ const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
+// Only the latest loadPool() writes: a slower earlier run (e.g. the previous pool, waiting
+// on an algod asset lookup) must not overwrite the current pool's state. Declared at the top
+// (watchers below read it; anti-freeze rule 7).
+let poolLoadToken = 0
 // Declared before any (async) loader uses it - see CLAUDE.md anti-freeze rule 7.
 const poolSwapAlgod = () => algodForEnv(store.state)
 const props = defineProps<{
@@ -107,7 +111,13 @@ watch(
         }
         return
       }
-      await loadAccountBalances(state.assetAId, state.assetBId)
+      // Stale once a pool load started after this call (pool switch meanwhile).
+      const loadTokenAtStart = poolLoadToken
+      await loadAccountBalances(
+        state.assetAId,
+        state.assetBId,
+        () => poolLoadToken !== loadTokenAtStart
+      )
     } else {
       state.userBalanceA = 0n
       state.userBalanceB = 0n
@@ -226,9 +236,6 @@ const loadAccountBalances = async (
   calculateSwapAmount()
 }
 
-// Only the latest loadPool() writes: a slower earlier run (e.g. the previous pool, waiting
-// on an algod asset lookup) must not overwrite the current pool's state.
-let poolLoadToken = 0
 const loadPool = async () => {
   const loadToken = ++poolLoadToken
   const stale = () => loadToken !== poolLoadToken

@@ -1588,6 +1588,9 @@ let fetchDataToken = 0
 // Set by the decimals-correction watcher: the next fetchData re-resolves the price even while
 // the price editor is open (the shown price came from a wrong scale).
 let resolvePriceDespiteEditor = false
+// True only while the user has the price editor open via "Change price" (showPriceForm also
+// opens when no source has a price, which is not the user editing).
+let userEditingMidPrice = false
 const fetchData = async () => {
   // Kept until the latest run completes (cleared in the finally below): a superseded forced
   // run must not lose the request.
@@ -1693,6 +1696,7 @@ const fetchData = async () => {
       state.precision = Math.min(assetAsset.precision, assetCurrency.precision)
       state.midPrice = e2ePool.price
       state.midPriceResolvedPairKey = pairKey
+      state.midPriceSource = 'reference'
       state.minPriceTrade = e2ePool.min
       state.maxPriceTrade = e2ePool.max
       console.log('[E2E] Initial pool bounds assigned', {
@@ -1769,7 +1773,7 @@ const fetchData = async () => {
     if (
       state.midPriceResolvedPairKey === pairKey &&
       state.midPrice > 0 &&
-      (state.midPriceSource === 'manual' || (state.showPriceForm && !forceResolve))
+      (state.midPriceSource === 'manual' || (userEditingMidPrice && !forceResolve))
     ) {
       priceLoadedFromProvider = true
       // The kept price still needs a tick grid when a pair switch cleared it (switching back
@@ -1965,6 +1969,8 @@ watch(
     lastDistributionParams = null
     state.ticksCalculated = false
     state.pricesApplied = false
+    // Another pair: nothing of the previous pair's price editing carries over.
+    userEditingMidPrice = false
     fetchData()
   }
 )
@@ -4074,9 +4080,11 @@ const executeAddLiquidity = async () => {
 // stale); the form edits a draft so nothing moves until Apply.
 const editMidPrice = () => {
   state.midPriceDraft = state.midPrice
+  userEditingMidPrice = true
   state.showPriceForm = true
 }
 const cancelMidPriceEdit = () => {
+  userEditingMidPrice = false
   state.showPriceForm = false
 }
 
@@ -4085,6 +4093,7 @@ const applyMidPriceClick = () => {
   state.midPrice = state.midPriceDraft
   state.midPriceResolvedPairKey = currentPairKey()
   state.midPriceSource = 'manual'
+  userEditingMidPrice = false
   state.showPriceForm = false
   state.pricesApplied = true
   state.ticksCalculated = false
@@ -4440,6 +4449,8 @@ watch(
         // the best available anchor, else the selection's geometric middle.
         state.midPrice = store.state.liquidityReferencePrice ?? Math.sqrt(range.min * range.max)
         state.midPriceResolvedPairKey = currentPairKey()
+        state.midPriceSource = 'reference'
+        userEditingMidPrice = false
         state.showPriceForm = false
         state.pricesApplied = true
       }

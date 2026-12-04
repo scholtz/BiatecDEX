@@ -47,8 +47,13 @@ export interface TradeApiBreaker {
   /** Whether a request to `key` may be sent now (claims the probe slot when half-open). */
   tryAcquire(key: string): boolean
   recordSuccess(key: string): void
-  /** A request ended with neither an answer nor an outage (e.g. cancelled): frees the probe slot. */
-  releaseProbe(key: string): void
+  /** Start time of the probe holding the slot (its identity), or null. */
+  currentProbe(key: string): number | null
+  /**
+   * A request ended with neither an answer nor an outage (e.g. cancelled): frees the probe
+   * slot - only if `probe` (from currentProbe at acquire time) still holds it.
+   */
+  releaseProbe(key: string, probe?: number | null): void
   /** `endpoint` (URL path): the breaker opens only once different endpoints failed. */
   recordFailure(key: string, endpoint?: string): void
   /** Whether `key` is currently considered down (cooldown running or awaiting a probe). */
@@ -120,9 +125,14 @@ export const createTradeApiBreaker = (
     recordSuccess(key) {
       entries.delete(key)
     },
-    releaseProbe(key) {
+    currentProbe(key) {
+      return entries.get(key)?.probeStartedAt ?? null
+    },
+    releaseProbe(key, probe) {
       const entry = entries.get(key)
-      if (entry) entry.probeStartedAt = null
+      if (!entry) return
+      if (probe !== undefined && entry.probeStartedAt !== probe) return
+      entry.probeStartedAt = null
     },
     recordFailure(key, endpoint = '') {
       const t = now()

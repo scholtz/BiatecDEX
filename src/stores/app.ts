@@ -15,7 +15,7 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import { useRoute } from 'vue-router'
 import { signalrService } from '@/service/signalrService'
-import { setPairIfChanged } from '@/scripts/state/setPairIfChanged'
+import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import {
   DEFAULT_CHART_PROVIDER,
   readStoredChartProvider,
@@ -235,6 +235,15 @@ const freshDefaults = (): IState => {
       Array.isArray(value) ? [...value] : value
     ])
   ) as unknown as IState
+  copy.pair = { ...defaultState.pair }
+  // Plain-object defaults too (pools is filled in place per network).
+  for (const [key, value] of Object.entries(defaultState)) {
+    if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+      // `unknown` cast: a keyed write over IState's heterogeneous fields; the value is a
+      // shallow copy of the same field's default, so its type is unchanged.
+      ;(copy as unknown as Record<string, unknown>)[key] = { ...value }
+    }
+  }
   copy.pair = { ...defaultState.pair }
   return copy
 }
@@ -518,7 +527,10 @@ export const useAppStore = defineStore('app', () => {
     }
     if (!assetFound) {
       console.log('asset not found, setting default asset')
-      const chainAssets = AssetsService.getAssets().filter((n) => n.network == chain)
+      // Never the (kept) currency: the same asset on both sides is no pair.
+      const chainAssets = AssetsService.getAssets().filter(
+        (n) => n.network == chain && n.code != state.currencyCode
+      )
       if (chainAssets.length > 0) {
         state.assetCode = chainAssets[0].code
         state.assetName = chainAssets[0].name
@@ -534,6 +546,13 @@ export const useAppStore = defineStore('app', () => {
         state.currencyName = chainCurrencies[0].name
         state.currencySymbol = chainCurrencies[0].symbol
       }
+    }
+    // A pair of another network (e.g. after a Settings preset - no route param re-applies it)
+    // is rebuilt from the codes; a pair of this network is left to the route (useRouteParams).
+    const pairOnChain = (a?: IAsset) => !!a && a.network === chain
+    if (!pairOnChain(state.pair?.asset) || !pairOnChain(state.pair?.currency)) {
+      const pair = AssetsService.selectPrimaryAsset(state.assetCode, state.currencyCode, chain)
+      if (pair?.asset && pair.currency) setPairIfChanged(state, pair as StorePair)
     }
     console.log('state', state)
   }
