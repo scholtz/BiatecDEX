@@ -1189,6 +1189,10 @@ wiring instead of re-reading the whole file:
   request's exact bounds are kept in `exactRouteRange` and re-applied on a shape change.
   `snapMin/MaxPriceToGrid` never move a pinned bound. An off-grid pin (0.02-0.022 on wide
   ticks) otherwise ping-ponged with the snap for ever - a frozen tab.
+- Pool links (`scripts/clamm/poolLinkShape.ts`, used by MyLiquidity's link builder and by
+  `applyPoolRangeShape` when the link names no `?shape=`): 'focused' only when the pool's bounds
+  are boundaries of that width's grid, else 'single' (an off-grid legacy pool can only be
+  joined exactly); an explicit `?shape=` is always respected.
 - `setSliderAndTick`'s no-distribution branch never overwrites pinned bounds, derives nothing
   from a zero mid price and writes only changed values: every 'single'-shape link with
   `low`/`high` froze the tab (0 bounds vs the pin, fresh `prices` array each pass).

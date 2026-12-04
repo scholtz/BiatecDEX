@@ -56,6 +56,7 @@ import {
   type TickType,
   type FullConfig
 } from 'biatec-concentrated-liquidity-amm'
+import { poolLinkShape } from '@/scripts/clamm/poolLinkShape'
 import { MAX_DISTRIBUTION_BOUNDARIES } from '@/scripts/asset/calculateDistribution'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
@@ -1126,10 +1127,6 @@ const parseScaledNumber = (value: string | undefined) => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
-// Set by a route-query request until it is placed: only the link itself may switch an off-grid
-// pool link to 'single' - never a later re-placement after the user chose a shape.
-let routePoolLinkPending = false
-let lastRouteLinkKey: string | null = null
 // The request the grid window was last widened for (see applyRouteBoundsIfReady).
 let widenedForRequest: string | null = null
 // 'single' / 'wall' fund exactly the requested bounds; the bin shapes fund whole grid bins.
@@ -1270,21 +1267,6 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
     // re-applying the same request (route re-read, shape change) gives the same result, so
     // nothing re-asserts an off-grid value against the grid snap (that froze the tab).
     // 'single' / 'wall' fund exactly the requested bounds and keep them.
-    // A link to an EXISTING pool (pool id in the route) whose bounds are not grid boundaries
-    // of this width (e.g. a legacy 536-2140 pool) is opened in 'single', which funds exactly
-    // that pool - placing it on the grid would fund other pools instead.
-    const onGrid = (value: number | undefined, values: Array<{ toNumber: () => number }>) =>
-      typeof value !== 'number' ||
-      values.some((v) => Math.abs(v.toNumber() - value) <= Math.abs(value) * 1e-9)
-    if (
-      routePoolLinkPending &&
-      !pinFundsExactBounds() &&
-      route.params.ammAppId &&
-      exactRouteRange &&
-      (!onGrid(exactRouteRange.low, dist.min) || !onGrid(exactRouteRange.high, dist.max))
-    ) {
-      state.shape = 'single'
-    }
     if (!pinFundsExactBounds()) {
       // The bins CONTAINING the request (low rounds down, high rounds up): rounding each bound
       // to its nearest boundary could add a bin the request never touches (1450-1460 on normal
@@ -1331,7 +1313,6 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
   state.ticksCalculated = true
 
   if (gridReady) {
-    routePoolLinkPending = false
     if (state.prices[0] !== nextLow || state.prices[1] !== nextHigh) {
       state.prices = [nextLow, nextHigh]
       didMutate = true
@@ -1367,8 +1348,6 @@ const releaseRoutePriceRange = () => {
   activeRouteRange = null
   exactRouteRange = null
   pendingRouteRange = null
-  // The link is gone: opening it again is a new arrival.
-  lastRouteLinkKey = null
   if (hadQuery) {
     updateRouteQuery({ low: undefined, high: undefined })
   }
@@ -1401,18 +1380,11 @@ const applyRouteOverrides = () => {
     // A genuine inbound request: its bounds are the exact ones (re-assertions are not).
     exactRouteRange = { low, high }
     widenedForRequest = null
-    // Only a NEW link (other bounds / pool) - this also runs for every ?shape= write.
-    const linkKey = `${String(route.params.ammAppId ?? '')}|${low}|${high}`
-    if (linkKey !== lastRouteLinkKey) {
-      lastRouteLinkKey = linkKey
-      routePoolLinkPending = true
-    }
     applyRouteBoundsIfReady('route-query')
   } else {
     pendingRouteRange = null
     activeRouteRange = null
     exactRouteRange = null
-    lastRouteLinkKey = null
     recalculateSingleDepositBounds()
   }
 }
@@ -1527,17 +1499,16 @@ const sliderPrice2DistributionPrice = (sliderPricePoint: number, getMin: boolean
 // the 'focused' shape, so the user can slide the range and seed nearby bins too.
 // Falls back to the single-bin shape when no width fits the range.
 const applyPoolRangeShape = (low: number, high: number) => {
-  if (!(high > low)) {
-    state.shape = 'wall'
-    return
-  }
-  const suggested = suggestTickTypeForRange(low, high)
-  if (suggested) {
-    // An explicit ?tick= in the link is the user's choice and wins over the width this
-    // pool's range suggests; without one, the suggestion is used and published (below)
-    // so the depth chart and the URL follow it.
-    const routeTick = parseTickParam(route.query.tick)
-    const precision = precisionForTickType(routeTick ?? suggested)
+  // An explicit ?shape= in the link is the user's (or the link builder's) choice and wins.
+  const rawShape = (route.query.shape as string | undefined)?.toLowerCase()
+  const explicitShape = !!rawShape && allowedShapeValues.has(rawShape)
+  // An explicit ?tick= in the link wins over the width this pool's range suggests.
+  const routeTick = parseTickParam(route.query.tick)
+  // 'focused' only when the pool is a bin of that width's grid; an off-grid pool can only be
+  // joined exactly in 'single' (#110, see poolLinkShape).
+  const decision = poolLinkShape(low, high, routeTick ?? undefined)
+  if (decision.shape === 'focused') {
+    const precision = precisionForTickType(decision.tickType)
     // The range this link opens fixes the width; late stats must not move it.
     precisionIsProvisional = false
     if (state.precision !== precision) {
@@ -1545,10 +1516,8 @@ const applyPoolRangeShape = (low: number, high: number) => {
       // Re-center the range on the new precision's grid on the next rebuild.
       state.ticksCalculated = false
     }
-    state.shape = 'focused'
-  } else {
-    state.shape = 'single'
   }
+  if (!explicitShape) state.shape = decision.shape
 }
 
 // visibleRangeFactorShared is the single source of truth (also used by the pool
