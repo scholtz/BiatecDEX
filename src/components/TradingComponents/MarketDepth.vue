@@ -2,7 +2,7 @@
 import { formatSmartNumber } from '@/scripts/common/formatSmartNumber'
 import Card from 'primevue/card'
 import Button from 'primevue/button'
-import { onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useToast } from 'primevue/usetoast'
 import ProgressSpinner from 'primevue/progressspinner'
@@ -107,12 +107,22 @@ const rowPrice = (row: IQuoteWithAmount, side: OrderSide): number =>
 const rowQuantity = (row: IQuoteWithAmount): number =>
   Number(row.amount) / 10 ** store.state.pair.currency.decimals
 
+// A pair side registered as a decimals placeholder (#108, reporter down) stores decimals 0:
+// amounts and prices scaled with it are off by orders of magnitude, so the depth shows '—'
+// and a row click does not copy them into the order form until the decimals are known (#110).
+const pairDecimalsKnown = computed(
+  () => !store.state.pair.asset.decimalsUnknown && !store.state.pair.currency.decimalsUnknown
+)
+const UNKNOWN = '—'
+
 const setBid = (bid: IQuoteWithAmount) => {
+  if (!pairDecimalsKnown.value) return
   store.state.price = rowPrice(bid, 'sell')
   store.state.quantity = rowQuantity(bid)
   store.state.side = 1
 }
 const setOffer = (offer: IQuoteWithAmount) => {
+  if (!pairDecimalsKnown.value) return
   store.state.price = rowPrice(offer, 'buy')
   store.state.quantity = rowQuantity(offer)
   store.state.side = 0
@@ -146,17 +156,20 @@ onBeforeUnmount(() => {
               data-cy="depth-bid"
               @click="setBid(bid)"
             >
-              {{ formatNumber(bid.amount, store.state.pair.currency.decimals, 2, true) }} @
-              {{ formatNumber(rowPrice(bid, 'sell')) }}
+              <template v-if="pairDecimalsKnown">
+                {{ formatNumber(bid.amount, store.state.pair.currency.decimals, 2, true) }} @
+                {{ formatNumber(rowPrice(bid, 'sell')) }}
+              </template>
+              <template v-else>{{ UNKNOWN }}</template>
             </Button>
           </div>
         </div>
         <div class="w-3/12 overflow-hidden">
           <div class="eyebrow text-center mb-1">{{ t('components.marketDepth.mid') }}</div>
-          <div class="text-center" v-if="state.midPrice">
+          <div class="text-center" v-if="state.midPrice && pairDecimalsKnown">
             {{ formatSmartNumber(state.midPrice, { locale }) }}
           </div>
-          <div class="text-center" v-if="state.midRange">
+          <div class="text-center" v-if="state.midRange && pairDecimalsKnown">
             {{ formatSmartNumber(state.midRange, { locale }) }}
           </div>
           <div class="text-center" v-if="state.midPrice && state.midRange">
@@ -192,8 +205,11 @@ onBeforeUnmount(() => {
               data-cy="depth-offer"
               @click="setOffer(offer)"
             >
-              {{ formatNumber(offer.amount, store.state.pair.currency.decimals, 2, true) }} @
-              {{ formatNumber(rowPrice(offer, 'buy')) }}
+              <template v-if="pairDecimalsKnown">
+                {{ formatNumber(offer.amount, store.state.pair.currency.decimals, 2, true) }} @
+                {{ formatNumber(rowPrice(offer, 'buy')) }}
+              </template>
+              <template v-else>{{ UNKNOWN }}</template>
             </Button>
           </div>
         </div>

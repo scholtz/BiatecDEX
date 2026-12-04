@@ -260,11 +260,17 @@ const isSingleShape = computed(() => state.shape === 'single')
 // (deposit amounts round through BigNumber/decimals conversions, so exact === would
 // occasionally leave a technically-at-max button enabled).
 const DEPOSIT_AMOUNT_EPSILON = 1e-9
+// A loaded side with unknown decimals (#108 placeholder) has no real balance - its 0 is no
+// maximum, so Max stays off there instead of wiping a typed amount (#110).
 const isAssetAtMax = computed(
-  () => Math.abs(state.depositAssetAmount - state.balanceAsset) < DEPOSIT_AMOUNT_EPSILON
+  () =>
+    (state.balancesLoaded && !state.balanceAssetKnown) ||
+    Math.abs(state.depositAssetAmount - state.balanceAsset) < DEPOSIT_AMOUNT_EPSILON
 )
 const isCurrencyAtMax = computed(
-  () => Math.abs(state.depositCurrencyAmount - state.balanceCurrency) < DEPOSIT_AMOUNT_EPSILON
+  () =>
+    (state.balancesLoaded && !state.balanceCurrencyKnown) ||
+    Math.abs(state.depositCurrencyAmount - state.balanceCurrency) < DEPOSIT_AMOUNT_EPSILON
 )
 
 const allowedLpFeeTiers = LP_FEE_TIERS
@@ -1135,6 +1141,9 @@ const parseScaledNumber = (value: string | undefined) => {
 
 // The ?shape= the pool link arrived with (applyPoolRangeShape corrects only that one).
 let linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+// The ?tick= the pool link arrived with: by the time the pool's state is read, the store->route
+// sync may have written the width resolved for the PAIR, which is not the link's choice.
+let linkTickAtArrival = parseTickParam(route.query.tick)
 // applyPoolRangeShape replaced the link's (pre-#110) shape: that query value is not re-applied.
 let linkShapeCorrected = false
 // Whether the current pin came from the route query (applyRouteOverrides clears only that).
@@ -1534,8 +1543,9 @@ const applyPoolRangeShape = (low: number, high: number) => {
   // An explicit ?shape= in the link is the user's (or the link builder's) choice and wins.
   const rawShape = (route.query.shape as string | undefined)?.toLowerCase()
   const explicitShape = !!rawShape && allowedShapeValues.has(rawShape)
-  // An explicit ?tick= in the link wins over the width this pool's range suggests.
-  const routeTick = parseTickParam(route.query.tick)
+  // An explicit ?tick= in the LINK wins over the width this pool's range suggests (not one the
+  // page wrote since: without one, every width is tried).
+  const routeTick = linkTickAtArrival
   // 'focused' only when the pool is a bin of that width's grid; an off-grid pool can only be
   // joined exactly in 'single' (#110, see poolLinkShape).
   const decision = poolLinkShape(low, high, routeTick ?? undefined)
@@ -2118,6 +2128,7 @@ watch(
     // Another pool link: its own arrival (shape, pin). A pin that did not come from the route
     // (the previous pool's own bounds) belongs to the previous pool.
     linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+    linkTickAtArrival = parseTickParam(route.query.tick)
     linkShapeCorrected = false
     poolPinnedFor = null
     if (!pinFromRouteQuery) {
@@ -2605,7 +2616,8 @@ const doLoadBalances = async (background: boolean) => {
         log(
           `Syncing store.state.pair.asset from ${store.state.pair.asset.code} to ${currentAsset.code}`
         )
-        store.state.pair.asset = currentAsset
+        // Through setPairIfChanged (anti-freeze rules 2 and 8): pair watchers see it.
+        setPairIfChanged(store.state, { ...store.state.pair, asset: currentAsset })
       }
 
       // Show warning if balance is 0 and asset is not ALGO (might need opt-in)
@@ -2651,7 +2663,8 @@ const doLoadBalances = async (background: boolean) => {
         log(
           `Syncing store.state.pair.currency from ${store.state.pair.currency.code} to ${currentCurrency.code}`
         )
-        store.state.pair.currency = currentCurrency
+        // Through setPairIfChanged (anti-freeze rules 2 and 8): pair watchers see it.
+        setPairIfChanged(store.state, { ...store.state.pair, currency: currentCurrency })
       }
     } else {
       console.warn('loadBalances: currency not found for code', store.state.currencyCode)

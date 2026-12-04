@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Select from 'primevue/select'
@@ -163,8 +164,14 @@ const updateStoreAssetPair = (assetCode: string, currencyCode: string) => {
   store.state.currencyCode = currencyCode
   const asset = AssetsService.getAsset(assetCode, store.state.env)
   const currency = AssetsService.getAsset(currencyCode, store.state.env)
-  if (asset) store.state.pair.asset = asset
-  if (currency) store.state.pair.currency = currency
+  // Through setPairIfChanged (anti-freeze rules 2 and 8), not an in-place swap watchers miss.
+  if (asset || currency) {
+    setPairIfChanged(store.state, {
+      ...store.state.pair,
+      ...(asset ? { asset } : {}),
+      ...(currency ? { currency } : {})
+    })
+  }
 }
 
 const navigateToAssetPair = (assetCode: string, currencyCode: string) => {

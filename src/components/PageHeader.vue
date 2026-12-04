@@ -59,27 +59,27 @@ watch(
     makeMenu()
   }
 )
-// The pair written ONCE from both route codes (anti-freeze rules 2 and 8: through
-// setPairIfChanged, never an in-place swap; never a mixed new-asset/old-currency pair).
+// The pair AND its codes written ONCE from both route codes (anti-freeze rules 2 and 8:
+// through setPairIfChanged, never an in-place swap; never a mixed new-asset/old-currency
+// pair, and never codes that disagree with the pair). A side not registered yet is left to
+// useRouteParams, which registers it and writes the pair then.
 const syncPairFromRoute = () => {
+  // Prefer the route's own :network param (present on trade/liquidity routes) over
+  // store.state.env, which may not have been switched to the routed network yet.
   const network = (route.params.network as string) || store.state.env
   const asset = AssetsService.getAsset(route.params.assetCode as string, network)
   const currency = AssetsService.getAsset(route.params.currencyCode as string, network)
-  if (asset && currency) setPairIfChanged(store.state, { ...store.state.pair, asset, currency })
+  if (!asset || !currency) return
+  store.state.assetCode = asset.code
+  store.state.assetName = asset.name
+  store.state.currencyCode = currency.code
+  store.state.currencyName = currency.name
+  if (currency.symbol) store.state.currencySymbol = currency.symbol
+  setPairIfChanged(store.state, { ...store.state.pair, asset, currency })
 }
 const setAssetFromRoute = () => {
   console.log('setAssetFromRoute', route.params.assetCode)
-  if (route.params.assetCode) {
-    // Prefer the route's own :network param (present on trade/liquidity routes) over
-    // store.state.env, which may not have been switched to the routed network yet.
-    const network = (route.params.network as string) || store.state.env
-    const asset = AssetsService.getAsset(route.params.assetCode as string, network)
-    if (asset) {
-      store.state.assetCode = asset.code
-      store.state.assetName = asset.name
-      syncPairFromRoute()
-    }
-  }
+  if (route.params.assetCode) syncPairFromRoute()
   console.log('store.state.pair', store.state.pair)
   makeMenu()
 }
@@ -90,18 +90,7 @@ watch(
   }
 )
 const setCurrencyFromRoute = () => {
-  if (route.params.currencyCode) {
-    const network = (route.params.network as string) || store.state.env
-    const currency = AssetsService.getAsset(route.params.currencyCode as string, network)
-    if (currency) {
-      store.state.currencyCode = currency.code
-      store.state.currencyName = currency.name
-      if (currency.symbol) {
-        store.state.currencySymbol = currency.symbol
-      }
-      syncPairFromRoute()
-    }
-  }
+  if (route.params.currencyCode) syncPairFromRoute()
   makeMenu()
 }
 watch(
