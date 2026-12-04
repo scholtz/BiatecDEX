@@ -214,6 +214,20 @@ const makeMenu = () => {
                 store.setChain(chain)
               }
               if (route.name && route.params) {
+                // A pool page names an app of the previous chain: go to the pair page of the
+                // new network instead (the pool id is another app, or none, there).
+                if (route.params.ammAppId) {
+                  router.replace({
+                    name: 'liquidity-with-assets',
+                    params: {
+                      lang: route.params.lang,
+                      network: store.state.env,
+                      assetCode: store.state.assetCode,
+                      currencyCode: store.state.currencyCode
+                    }
+                  })
+                  return
+                }
                 // The codes setChain picked for the new network (the old network's codes name
                 // other or no assets there).
                 router.replace({

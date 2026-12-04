@@ -1517,7 +1517,12 @@ const applyPoolRangeShape = (low: number, high: number) => {
       state.ticksCalculated = false
     }
   }
-  if (!explicitShape) state.shape = decision.shape
+  // A pool that is not one bin of the width in effect (legacy off-grid, several bins, or a
+  // link built before #110 that said 'focused' for it) cannot be joined by a bin shape - it
+  // would fund other pools - so 'single' wins over a bin shape in the link. (The current link
+  // builder only says 'focused' for a one-bin pool, with that width as ?tick=.)
+  const binShape = rawShape === 'focused' || rawShape === 'spread' || rawShape === 'equal'
+  if (!explicitShape || (binShape && decision.shape === 'single')) state.shape = decision.shape
 }
 
 // visibleRangeFactorShared is the single source of truth (also used by the pool
@@ -1662,9 +1667,18 @@ const checkLoad = async () => {
     })
     const ammPoolState = await biatecClammPoolClient.state.global.getAll()
     if (ammPoolState && ammPoolState.priceMin && ammPoolState.priceMax) {
-      state.minPriceTrade = Number(ammPoolState.priceMin) / 1e9
-      state.maxPriceTrade = Number(ammPoolState.priceMax) / 1e9
-      applyPoolRangeShape(state.minPriceTrade, state.maxPriceTrade)
+      const poolLow = Number(ammPoolState.priceMin) / 1e9
+      const poolHigh = Number(ammPoolState.priceMax) / 1e9
+      applyPoolRangeShape(poolLow, poolHigh)
+      if (!activeRouteRange && !pendingRouteRange) {
+        // No range in the link: the pool's own bounds are the request, pinned like one (#110) -
+        // exact in 'single' / 'wall' (joins exactly this pool; the grid snap used to move an
+        // off-grid pool's bounds to other boundaries), placed on its bin in the bin shapes.
+        pendingRouteRange = { low: poolLow, high: poolHigh }
+        exactRouteRange = { low: poolLow, high: poolHigh }
+        widenedForRequest = null
+        applyRouteBoundsIfReady('pool-load')
+      }
     }
   }
 
