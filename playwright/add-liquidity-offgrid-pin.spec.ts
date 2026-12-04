@@ -142,3 +142,40 @@ test('an off-grid pin is exact in single, on the bins in a bin shape, exact agai
     )
     .toEqual([0.14, 0.16])
 })
+
+// Review (#110): a pool link outside the grid window (around the current price) was clamped to
+// an edge bin near the price in the bin shapes; the window now widens to cover it first.
+test('a pool link outside the grid window lands on its own bins, not an edge bin', async ({
+  page
+}) => {
+  test.setTimeout(180_000)
+  await prepare(page, { bypassAuth: true })
+  await page.addInitScript(() => {
+    window.Cypress = {}
+  })
+  await proxyTradeApi(page)
+  // VOTE/ALGO trades around 0.15; 0.05-0.06 is far outside a narrow-tick window there.
+  await page.goto(
+    `/en/liquidity/${MAINNET}/vote/ALGO/3136517663/add?tick=narrow&shape=focused&low=0.05&high=0.06`,
+    { waitUntil: 'domcontentloaded' }
+  )
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const s = window.__ADD_LIQUIDITY_DEBUG?.state
+          const d = s?.distribution
+          if (!s || !d) return 'loading'
+          const fundedMin = d.min[s.prices[0]!]?.toNumber()
+          const fundedMax = d.max[s.prices[1]!]?.toNumber()
+          const consistent = s.minPriceTrade === fundedMin && s.maxPriceTrade === fundedMax
+          // narrow bins are ~1 %: the funded range stays at the requested one
+          const near =
+            Math.abs(s.minPriceTrade - 0.05) / 0.05 < 0.03 &&
+            Math.abs(s.maxPriceTrade - 0.06) / 0.06 < 0.03
+          return consistent && near ? 'ok' : JSON.stringify([s.minPriceTrade, s.maxPriceTrade])
+        }),
+      { timeout: 90_000 }
+    )
+    .toBe('ok')
+})

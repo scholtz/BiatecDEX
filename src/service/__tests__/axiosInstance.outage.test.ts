@@ -146,13 +146,12 @@ describe('axiosInstance probe ownership and slow paths (#110)', () => {
 
   it('a cancelled request that is not the probe does not free the probe slot', async () => {
     const base = freshBase()
-    const origin = new URL(base).origin
     const release = vi.spyOn(tradeApiBreaker, 'releaseProbe')
     const cancelled = vi.fn((config: InternalAxiosRequestConfig) =>
       Promise.reject(new AxiosError('canceled', 'ERR_CANCELED', config))
     )
     await expect(axiosInstance({ url: `${base}/api/asset`, adapter: cancelled })).rejects.toThrow()
-    expect(release).not.toHaveBeenCalledWith(origin)
+    expect(release).not.toHaveBeenCalled()
     release.mockRestore()
   })
 })

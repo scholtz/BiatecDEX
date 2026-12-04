@@ -116,14 +116,12 @@ watch(
       // (and once the pool's assets differ from those asked about - a pool load already in
       // flight when this started does not bump the token)
       const loadTokenAtStart = poolLoadToken
-      const accountAtStart = authStore.account
       const [assetA, assetB] = [state.assetAId, state.assetBId]
       await loadAccountBalances(
         assetA,
         assetB,
         () =>
           poolLoadToken !== loadTokenAtStart ||
-          authStore.account !== accountAtStart ||
           state.assetAId !== assetA ||
           state.assetBId !== assetB
       )
@@ -195,10 +193,17 @@ const loadAccountBalances = async (
     // usable, and must not silently leave userBalanceA/B at a stale/zero value
     // that then gets treated as "confirmed zero balance" - see balancesLoaded.
     try {
+      const account = authStore.account
       const accountInfo = await store.state.clientConfig.algorand.client.algod
-        .accountInformation(authStore.account)
+        .accountInformation(account)
         .do()
       if (stale()) return
+      // Another account (or none) meanwhile: never write these balances; load the current
+      // account's instead (a sign-in during a pool load must still end with balances).
+      if (authStore.account !== account) {
+        if (authStore.account) await loadAccountBalances(assetAId, assetBId, stale)
+        return
+      }
 
       if (assetAId > 0n) {
         const holding = accountInfo.assets?.find((asset) => extractAssetId(asset) === assetAId)
@@ -247,10 +252,7 @@ const loadAccountBalances = async (
 
 const loadPool = async () => {
   const loadToken = ++poolLoadToken
-  // (an account change meanwhile makes the balance part stale too)
-  const accountAtStart = authStore.account
   const stale = () => loadToken !== poolLoadToken
-  const balancesStale = () => stale() || authStore.account !== accountAtStart
   try {
     state.poolLoadFailed = false
     if (!store.state.clientConfig)
@@ -318,7 +320,7 @@ const loadPool = async () => {
       throw new Error(t('components.poolSwap.errorPoolAssetsNotFound'))
     }
 
-    await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB, balancesStale)
+    await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB, stale)
   } catch (err) {
     // A superseded run's failure must not wipe the pool the current run loaded.
     if (stale()) return

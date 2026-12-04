@@ -1124,6 +1124,8 @@ const parseScaledNumber = (value: string | undefined) => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+// The request the grid window was last widened for (see applyRouteBoundsIfReady).
+let widenedForRequest: string | null = null
 // 'single' / 'wall' fund exactly the requested bounds; the bin shapes fund whole grid bins.
 // Declared before its first user (anti-freeze rule 7).
 const pinFundsExactBounds = () => state.shape === 'single' || state.shape === 'wall'
@@ -1175,6 +1177,32 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
     applyWallSelection(wallPrice)
     recalculateSingleDepositBounds()
     return
+  }
+
+  // A request outside the current grid window would be clamped to an edge bin in the bin
+  // shapes: widen the window to cover it first (like a depth-chart selection does). Once per
+  // request - setChartData re-enters here with the wider grid; a grid that still cannot
+  // cover it (boundary cap) is not widened again (no recursion).
+  const currentDist = state.distribution
+  if (
+    !pinFundsExactBounds() &&
+    currentDist &&
+    Array.isArray(currentDist.labels) &&
+    currentDist.labels.length > 0
+  ) {
+    const windowLow = currentDist.min[0]!.toNumber()
+    const windowHigh = currentDist.max[currentDist.max.length - 1]!.toNumber()
+    const requestKey = `${low}|${high}`
+    const outside =
+      (hasLow && (low as number) < windowLow) || (hasHigh && (high as number) > windowHigh)
+    if (outside && widenedForRequest !== requestKey) {
+      widenedForRequest = requestKey
+      if (hasLow) state.minPrice = Math.min(state.minPrice, low as number)
+      if (hasHigh) state.maxPrice = Math.max(state.maxPrice, high as number)
+      setChartData()
+      // Applied by the re-entry (pending cleared) - or still pending until the grid exists.
+      return
+    }
   }
 
   // The grid cells the request lands on (once the grid exists).
