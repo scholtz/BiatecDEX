@@ -1589,8 +1589,9 @@ let fetchDataToken = 0
 // the price editor is open (the shown price came from a wrong scale).
 let resolvePriceDespiteEditor = false
 const fetchData = async () => {
+  // Kept until the latest run completes (cleared in the finally below): a superseded forced
+  // run must not lose the request.
   const forceResolve = resolvePriceDespiteEditor
-  resolvePriceDespiteEditor = false
   const requestToken = ++fetchDataToken
   syncStorePairWithRoute()
   const isCypressEnv = typeof window !== 'undefined' && !!window.Cypress
@@ -1928,6 +1929,7 @@ const fetchData = async () => {
   } finally {
     state.fetchingQuotes = false
     if (requestToken === fetchDataToken) {
+      if (forceResolve) resolvePriceDespiteEditor = false
       await checkLoad()
     }
   }
@@ -2221,7 +2223,8 @@ watch(
       return id !== '' && id === prevId && prevUnknown === 'true' && unknown === 'false'
     })
     if (!corrected) return
-    void loadBalances()
+    // Signed out there is no balance to load (and loadBalances would clear typed amounts).
+    if (authStore.account) void loadBalances()
     // A price derived from the placeholder's 0-decimal scale (orderbook fallback) is wrong
     // too: resolve it again, even with the editor open (a manual price is kept).
     if (state.midPriceSource !== 'manual') {

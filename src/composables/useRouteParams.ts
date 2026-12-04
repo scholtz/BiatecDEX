@@ -123,11 +123,10 @@ export function useRouteParams() {
 
       const allAssets = AssetsService.getAssets()
       // Entries of the routed network only (#110): another network's entry with a matching
-      // name is a different asset (its id is not on this chain); the native asset (id 0) is
-      // the same everywhere.
+      // name is a different asset - even id 0 (VOI is not ALGO). Native-code aliases between
+      // Algo chains are getAsset's job (above).
       const preferNetwork = (predicate: (a: IAsset) => boolean): IAsset | undefined =>
-        allAssets.find((a) => a.network === network && predicate(a)) ??
-        allAssets.find((a) => Number(a.assetId) === 0 && predicate(a))
+        allAssets.find((a) => a.network === network && predicate(a))
 
       // Try to find by name (lowercased)
       asset = preferNetwork((a) => a.name.toLowerCase() === code.toLowerCase())

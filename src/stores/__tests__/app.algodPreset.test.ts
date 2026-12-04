@@ -103,6 +103,30 @@ describe('algod presets and Localnet (#110)', () => {
     expect(setWindow.mock.calls.length).toBeLessThanOrEqual(1)
   })
 
+  // Review: presets (and every sign-in, through App.vue) reset the selected pair codes.
+  it('setChain keeps pair codes that exist on the network', async () => {
+    const { useAppStore, applyAlgodPreset } = await loadStore()
+    const store = useAppStore()
+    store.setChain('mainnet-v1.0')
+    store.state.assetCode = 'GLD'
+    store.state.currencyCode = 'USD'
+    store.setChain('mainnet-v1.0')
+    applyAlgodPreset('mainnet')
+    expect([store.state.assetCode, store.state.currencyCode]).toEqual(['GLD', 'USD'])
+  })
+
+  // Review: Localnet kept the previous network's contract clients (and app ids).
+  it('Localnet clears the previous network contract clients', async () => {
+    const { useAppStore } = await loadStore()
+    const store = useAppStore()
+    store.setChain('mainnet-v1.0')
+    expect(store.state.clientPP).toBeDefined()
+    store.setChain('dockernet-v1')
+    expect(store.state.clientPP).toBeUndefined()
+    expect(store.state.clientConfig).toBeUndefined()
+    expect(store.state.clientIdentity).toBeUndefined()
+  })
+
   it('the localnet preset switches to Localnet', async () => {
     const { useAppStore, applyAlgodPreset } = await loadStore()
     const store = useAppStore()

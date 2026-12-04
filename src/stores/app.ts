@@ -354,6 +354,14 @@ export const useAppStore = defineStore('app', () => {
 
     let account = authStore.account
     if (!account) account = 'TESTNTTTJDHIF5PJZUBTTDYYSKLCLM6KXCTWIOOTZJX5HO7263DPPMM2SU' // dummy address with balance on every network
+    if (chain === 'dockernet-v1') {
+      // No Biatec deployment is configured for Localnet (the case below is commented out):
+      // without this the previous network's clients - its app ids on its node - stayed in
+      // place and every contract call of a Localnet session went to that chain (#110).
+      state.clientConfig = undefined
+      state.clientIdentity = undefined
+      state.clientPP = undefined
+    }
     if (account) {
       switch (chain) {
         case 'mainnet-v1.0':
@@ -468,6 +476,10 @@ export const useAppStore = defineStore('app', () => {
         console.warn(`Currency with code ${currencyCode} not found`)
       }
     }
+    // Codes that exist on this network are kept: setChain also runs for the network already
+    // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
+    if (!assetFound && AssetsService.getAsset(state.assetCode, chain)) assetFound = true
+    if (!currencyFound && AssetsService.getAsset(state.currencyCode, chain)) currencyFound = true
     if (!assetFound) {
       console.log('asset not found, setting default asset')
       const chainAssets = AssetsService.getAssets().filter((n) => n.network == chain)
@@ -535,6 +547,8 @@ export const resetConfiguration = () => {
   const app = useAppStore()
   // In place: replacing app.state orphaned the object setChain and the watchers hold.
   Object.assign(app.state, defaultState)
+  // ...which also cleared the contract clients: rebuild them for the (default) network.
+  app.setChain(app.state.env as Parameters<typeof app.setChain>[0])
 
   console.log('state is at default')
 }

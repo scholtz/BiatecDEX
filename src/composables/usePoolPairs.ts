@@ -105,7 +105,8 @@ const unknownAssetChain = new Map<string, number>()
 
 const registerUnknownPoolAssets = async (
   network: string,
-  algod: NonNullable<ReturnType<typeof getAlgodClient>>,
+  // Resolved on every attempt: a node changed meanwhile (Settings) is used by the retries.
+  getAlgod: () => ReturnType<typeof getAlgodClient> | null,
   pools: PairPool[],
   attempt = 1,
   chain = 0
@@ -122,6 +123,8 @@ const registerUnknownPoolAssets = async (
     return !(hasKnownDecimals(known) && known?.network === network)
   })
   if (unknown.length === 0) return
+  const algod = getAlgod()
+  if (!algod) return
   try {
     // Background: a screen blocking on its own lookups goes first.
     const params = await fetchAlgodAssetParamsCached(network, algod, unknown, {
@@ -140,7 +143,7 @@ const registerUnknownPoolAssets = async (
   // Whatever is still unknown is retried later (the next step filters what got registered).
   if (attempt < UNKNOWN_ASSET_MAX_ATTEMPTS && !superseded()) {
     setTimeout(
-      () => void registerUnknownPoolAssets(network, algod, pools, attempt + 1, token),
+      () => void registerUnknownPoolAssets(network, getAlgod, pools, attempt + 1, token),
       UNKNOWN_ASSET_RETRY_MS
     )
   }
@@ -227,7 +230,7 @@ const loadNetwork = (
             tvlUsd: 0
           }))
           onChainSucceeded = true
-          void registerUnknownPoolAssets(network, algod, pairPools)
+          void registerUnknownPoolAssets(network, getAlgod, pairPools)
         }
       } catch (error) {
         console.error('usePoolPairs: on-chain pool fallback failed', network, error)
@@ -308,7 +311,16 @@ export function usePoolPairs(): UsePoolPairsResult {
     const poolProviderAppIdForNetwork = store.state.clientPP?.appId ?? null
     void loadNetwork(
       network,
-      () => algodForNetwork,
+      // The current node of this network while it is still the active one (a Settings change
+      // reaches the retries), else the one captured with it.
+      () => {
+        if (store.state.env !== network) return algodForNetwork
+        try {
+          return algodForEnv(store.state)
+        } catch {
+          return algodForNetwork
+        }
+      },
       () => poolProviderAppIdForNetwork,
       force
     )
