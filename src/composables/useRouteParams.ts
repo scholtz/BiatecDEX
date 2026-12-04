@@ -232,11 +232,24 @@ export function useRouteParams() {
     if (isSelfPair(assetResolved ?? undefined, currencyResolved ?? undefined)) {
       const { assetCode, currencyCode } = store.state
       if (router && route.name && assetCode && currencyCode && assetCode !== currencyCode) {
-        void router.replace({
-          name: route.name,
-          params: { ...route.params, assetCode, currencyCode },
-          query: route.query
-        })
+        // A pool link (add-liquidity) names a pool of no pair the store holds: the pair page
+        // instead, without the pool id and the pool's low/high.
+        const poolLink = route.params.ammAppId !== undefined
+        const { ammAppId: _pool, ...params } = route.params
+        const { low: _low, high: _high, ...query } = route.query
+        void router.replace(
+          poolLink
+            ? {
+                name: 'liquidity-with-assets',
+                params: { ...params, assetCode, currencyCode },
+                query
+              }
+            : {
+                name: route.name,
+                params: { ...route.params, assetCode, currencyCode },
+                query: route.query
+              }
+        )
       }
       return
     }

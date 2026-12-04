@@ -15,7 +15,7 @@ import {
 } from 'biatec-concentrated-liquidity-amm'
 import { useRoute } from 'vue-router'
 import { signalrService } from '@/service/signalrService'
-import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
+import { isSelfPair, setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import {
   DEFAULT_CHART_PROVIDER,
   readStoredChartProvider,
@@ -463,8 +463,6 @@ export const useAppStore = defineStore('app', () => {
     } else {
       console.log('authStore.account not found')
     }
-    let assetFound = false
-    let currencyFound = false
     // An asa<id> code names an asset of the network it was picked on: after a network
     // switch the same id is an unrelated asset here (kept codes below).
     const isIdCode = (code: string) => /^asa-?\d+$/i.test(code.trim())
@@ -475,79 +473,54 @@ export const useAppStore = defineStore('app', () => {
     // like useRouteParams does (asa-<id> slugs, case, aliases), never another chain's entry.
     const routeParamsNetwork = route?.params?.network
     const routeUsable = !routeParamsNetwork || routeParamsNetwork === chain
-    const routeSide = (raw: unknown): IAsset | undefined => {
-      if (!routeUsable || typeof raw !== 'string' || raw === '') return undefined
-      const found = AssetsService.getAsset(raw, chain)
-      return found && found.network === chain ? found : undefined
-    }
-    const routeAsset = routeSide(route?.params?.assetCode)
-    const routeCurrency = routeSide(route?.params?.currencyCode)
-    // Both sides resolved first and written ONCE (anti-freeze rule 2, through
-    // setPairIfChanged): one side at a time could form a self-pair in between, which
-    // setPairIfChanged refuses - leaving codes that disagree with the pair.
-    if (routeAsset || routeCurrency) {
-      setPairIfChanged(state, {
-        ...state.pair,
-        ...(routeAsset ? { asset: routeAsset } : {}),
-        ...(routeCurrency ? { currency: routeCurrency } : {})
-      })
-    }
-    if (routeAsset) {
-      state.assetCode = routeAsset.code
-      state.assetName = routeAsset.name
-      assetFound = true
-    }
-    if (routeCurrency) {
-      state.currencyCode = routeCurrency.code
-      state.currencyName = routeCurrency.name
-      state.currencySymbol = routeCurrency.symbol
-      currencyFound = true
-    }
-    // Codes that exist on this network are kept: setChain also runs for the network already
-    // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
-    // (Only an entry OF this network counts: getAsset can return another network's entry for
-    // an asa<id> code, and that code names a different asset here.)
-    // An asa<id> code names an asset of the network it was picked on: after a network
-    // switch the same id is an unrelated asset, so such a code is not kept then.
-    const onChain = (code: string) => {
-      if (!keptCodeUsable(code)) return undefined
+    const onChainAsset = (code: string): IAsset | undefined => {
       const found = AssetsService.getAsset(code, chain)
       return found && found.network === chain ? found : undefined
     }
-    const keptAsset = assetFound ? undefined : onChain(state.assetCode)
-    if (keptAsset) {
-      state.assetCode = keptAsset.code
-      state.assetName = keptAsset.name
-      assetFound = true
+    const routeSide = (raw: string | string[] | undefined): IAsset | undefined =>
+      routeUsable && typeof raw === 'string' && raw !== '' ? onChainAsset(raw) : undefined
+    let routeAsset = routeSide(route?.params?.assetCode)
+    let routeCurrency = routeSide(route?.params?.currencyCode)
+    // An alias and the code it names (USDC/USD) are one asset: such a route names no pair.
+    if (isSelfPair(routeAsset, routeCurrency)) {
+      routeAsset = undefined
+      routeCurrency = undefined
     }
-    const keptCurrency = currencyFound ? undefined : onChain(state.currencyCode)
-    if (keptCurrency) {
-      state.currencyCode = keptCurrency.code
-      state.currencyName = keptCurrency.name
-      state.currencySymbol = keptCurrency.symbol
-      currencyFound = true
+    // Codes that exist on this network are kept: setChain also runs for the network already
+    // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
+    // An asa<id> code is not kept across a network switch (an unrelated asset there).
+    const kept = (code: string) => (keptCodeUsable(code) ? onChainAsset(code) : undefined)
+    let asset = routeAsset ?? kept(state.assetCode)
+    let currency = routeCurrency ?? kept(state.currencyCode)
+    // Never one asset on both sides (setPairIfChanged refuses it, and the codes would then
+    // disagree with the pair): a side taken from the route wins over a kept one.
+    if (isSelfPair(asset, currency)) {
+      if (routeCurrency && !routeAsset) asset = undefined
+      else currency = undefined
     }
-    if (!assetFound) {
+    if (!asset) {
       console.log('asset not found, setting default asset')
-      // Never the (kept) currency: the same asset on both sides is no pair.
-      const chainAssets = AssetsService.getAssets().filter(
-        (n) => n.network == chain && n.code != state.currencyCode
-      )
-      if (chainAssets.length > 0) {
-        state.assetCode = chainAssets[0].code
-        state.assetName = chainAssets[0].name
-      }
+      asset = AssetsService.getAssets().find((n) => n.network == chain && !isSelfPair(n, currency))
     }
-    if (!currencyFound) {
+    if (!currency) {
       console.log('currency not found, setting default currency')
-      const chainCurrencies = AssetsService.getCurrencies().filter(
-        (n) => n.network == chain && n.code != state.assetCode
+      currency = AssetsService.getCurrencies().find(
+        (n) => n.network == chain && !isSelfPair(asset, n)
       )
-      if (chainCurrencies.length > 0) {
-        state.currencyCode = chainCurrencies[0].code
-        state.currencyName = chainCurrencies[0].name
-        state.currencySymbol = chainCurrencies[0].symbol
-      }
+    }
+    // Codes and pair from the same two sides: the route's in its own (canonical) order.
+    if (asset) {
+      state.assetCode = asset.code
+      state.assetName = asset.name
+    }
+    if (currency) {
+      state.currencyCode = currency.code
+      state.currencyName = currency.name
+      state.currencySymbol = currency.symbol
+    }
+    if (asset && currency && (routeAsset || routeCurrency)) {
+      // Anti-freeze rule 2: through setPairIfChanged, both sides in ONE write.
+      setPairIfChanged(state, { ...state.pair, asset, currency })
     }
     // A pair of another network (e.g. after a Settings preset - no route param re-applies it)
     // is rebuilt from the codes; a pair of this network is left to the route (useRouteParams).
@@ -626,13 +599,16 @@ export const resetConfiguration = () => {
   // In place: replacing app.state orphaned the object setChain and the watchers hold. Nested
   // defaults are copied (components mutate pair/arrays in place, which must never reach
   // defaultState), and the pair goes through setPairIfChanged (anti-freeze rule 2).
-  const { pair, ...rest } = freshDefaults()
+  // (Every IState field has a default, so nothing of the old state survives.) `env` is left to
+  // setChain: assigned here first, setChain would take a switch from testnet / Voi back to
+  // the default network for a same-network call.
+  const { pair, env, ...rest } = freshDefaults()
   Object.assign(app.state, rest)
   setPairIfChanged(app.state, pair)
   // ...which also cleared the contract clients: rebuild them for the (default) network, with
   // its default node.
   app.forgetNodeConfiguration()
-  app.setChain(app.state.env as Parameters<typeof app.setChain>[0])
+  app.setChain(env as Parameters<typeof app.setChain>[0])
 
   console.log('state is at default')
 }

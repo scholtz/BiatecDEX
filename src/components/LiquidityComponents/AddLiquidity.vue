@@ -2619,14 +2619,6 @@ const doLoadBalances = async (background: boolean) => {
       } else {
         log(`Keeping existing state.depositAssetAmount: ${state.depositAssetAmount}`)
       }
-      // sync pair.asset if outdated
-      if (store.state.pair.asset.code !== currentAsset.code) {
-        log(
-          `Syncing store.state.pair.asset from ${store.state.pair.asset.code} to ${currentAsset.code}`
-        )
-        // Through setPairIfChanged (anti-freeze rules 2 and 8): pair watchers see it.
-        setPairIfChanged(store.state, { ...store.state.pair, asset: currentAsset })
-      }
 
       // Show warning if balance is 0 and asset is not ALGO (might need opt-in)
       if (
@@ -2666,20 +2658,29 @@ const doLoadBalances = async (background: boolean) => {
       } else {
         log(`Keeping existing state.depositCurrencyAmount: ${state.depositCurrencyAmount}`)
       }
-      // sync pair.currency if outdated
-      if (store.state.pair.currency.code !== currentCurrency.code) {
-        log(
-          `Syncing store.state.pair.currency from ${store.state.pair.currency.code} to ${currentCurrency.code}`
-        )
-        // Through setPairIfChanged (anti-freeze rules 2 and 8): pair watchers see it.
-        setPairIfChanged(store.state, { ...store.state.pair, currency: currentCurrency })
-      }
     } else {
       console.warn('loadBalances: currency not found for code', store.state.currencyCode)
       state.balanceCurrency = 0
       if (!background) {
         state.depositCurrencyAmount = 0
       }
+    }
+
+    // Sync an outdated store pair with the codes - both sides in ONE write (anti-freeze rules
+    // 2 and 8): side by side, a pair sharing an asset with the old one on the other side
+    // formed a self-pair in between, which setPairIfChanged refuses, leaving a mixed pair.
+    if (
+      currentAsset &&
+      currentCurrency &&
+      (store.state.pair.asset.code !== currentAsset.code ||
+        store.state.pair.currency.code !== currentCurrency.code)
+    ) {
+      log('Syncing store.state.pair with the codes', currentAsset.code, currentCurrency.code)
+      setPairIfChanged(store.state, {
+        ...store.state.pair,
+        asset: currentAsset,
+        currency: currentCurrency
+      })
     }
 
     // The balances just changed (a deposit, a withdrawal, a swap...): a deposit amount typed earlier

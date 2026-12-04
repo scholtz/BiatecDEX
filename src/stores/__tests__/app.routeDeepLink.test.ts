@@ -24,6 +24,7 @@ describe('setChain applies the route of the chain it sets (#110)', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined)
   })
   afterEach(() => {
+    for (const key of Object.keys(routeParams)) delete routeParams[key]
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -46,5 +47,39 @@ describe('setChain applies the route of the chain it sets (#110)', () => {
     expect(store.state.currencyCode).toBe('USDC')
     expect(Number(store.state.pair.asset.assetId)).toBe(123)
     expect(store.state.pair.currency.code).toBe('USDC')
+  })
+
+  // An alias and the code it names (mainnet USDC -> USD): no pair, never codes USD/USD.
+  it('a route naming one asset twice leaves two different assets', async () => {
+    const { useAppStore } = await import('@/stores/app')
+    setActivePinia(createPinia())
+    const store = useAppStore()
+    Object.assign(routeParams, { network: 'mainnet-v1.0', assetCode: 'USDC', currencyCode: 'USD' })
+    store.setChain('testnet-v1.0')
+    store.setChain('mainnet-v1.0')
+    expect(store.state.assetCode).not.toBe(store.state.currencyCode)
+    expect(store.state.pair.asset.assetId).not.toBe(store.state.pair.currency.assetId)
+    expect(store.state.pair.asset.code).toBe(store.state.assetCode)
+    expect(store.state.pair.currency.code).toBe(store.state.currencyCode)
+  })
+
+  // A kept code equal to the side the route resolved (kept ALGO, route currency ALGO with
+  // an unregistered asset) must not make ALGO/ALGO.
+  it('a kept code never duplicates the side the route resolved', async () => {
+    const { useAppStore } = await import('@/stores/app')
+    setActivePinia(createPinia())
+    const store = useAppStore()
+    for (const key of Object.keys(routeParams)) delete routeParams[key]
+    store.state.assetCode = 'ALGO'
+    store.state.currencyCode = 'USD'
+    Object.assign(routeParams, {
+      network: 'mainnet-v1.0',
+      assetCode: 'asa999999999',
+      currencyCode: 'ALGO'
+    })
+    store.setChain('mainnet-v1.0')
+    expect(store.state.currencyCode).toBe('ALGO')
+    expect(store.state.assetCode).not.toBe('ALGO')
+    expect(store.state.pair.asset.assetId).not.toBe(store.state.pair.currency.assetId)
   })
 })

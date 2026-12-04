@@ -46,10 +46,22 @@ const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.o
 const probeRequests = new WeakMap<object, number | null>()
 
 instance.interceptors.request.use(async (cfg) => {
-  // A reporter that just failed is skipped for a cooldown, so callers reach their
-  // on-chain fallback at once instead of each waiting for its own timeout.
   const url = urlOf(cfg)
   const origin = url?.origin ?? null
+  // Attach ARC-0014 Authorization automatically, unless the caller set one. BEFORE the
+  // breaker below: the token waits on algod (no deadline), and a half-open probe slot
+  // claimed first would be held - every other request failing fast - for that wait.
+  if (!cfg.headers.has('Authorization')) {
+    try {
+      // Not under the request deadline: the token depends only on algod (not on the
+      // reporter), and without algod neither the fallbacks nor trading work anyway.
+      cfg.headers.set('Authorization', await getAuthToken())
+    } catch {
+      // ignore token failures; request proceeds unauthenticated
+    }
+  }
+  // A reporter that just failed is skipped for a cooldown, so callers reach their
+  // on-chain fallback at once instead of each waiting for its own timeout.
   if (origin) {
     const access = tradeApiBreaker.acquire(origin)
     if (access === 'blocked') throw new TradeApiUnavailableError(origin)
@@ -62,16 +74,6 @@ instance.interceptors.request.use(async (cfg) => {
     SLOW_PATHS.some((path) => url.pathname.endsWith(path))
   ) {
     cfg.timeout = TRADE_API_SLOW_TIMEOUT_MS
-  }
-  // Attach ARC-0014 Authorization automatically, unless the caller set one.
-  if (!cfg.headers.has('Authorization')) {
-    try {
-      // Not under the request deadline: the token depends only on algod (not on the
-      // reporter), and without algod neither the fallbacks nor trading work anyway.
-      cfg.headers.set('Authorization', await getAuthToken())
-    } catch {
-      // ignore token failures; request proceeds unauthenticated
-    }
   }
   return cfg
 })

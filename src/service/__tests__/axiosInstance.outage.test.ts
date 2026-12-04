@@ -154,4 +154,20 @@ describe('axiosInstance probe ownership and slow paths (#110)', () => {
     expect(release).not.toHaveBeenCalled()
     release.mockRestore()
   })
+
+  // Review (#110): the token (algod, no deadline) is awaited BEFORE the breaker is asked -
+  // a half-open probe slot claimed first was held for the whole token wait.
+  it('does not touch the breaker while the auth token is still pending', async () => {
+    let resolveToken: (token: string) => void = () => undefined
+    getAuthToken.mockReturnValueOnce(new Promise<string>((resolve) => (resolveToken = resolve)))
+    const acquire = vi.spyOn(tradeApiBreaker, 'acquire')
+    const adapter = vi.fn(ok)
+    const request = axiosInstance({ url: `${freshBase()}/api/asset`, adapter })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(acquire).not.toHaveBeenCalled()
+    resolveToken('SigTx token')
+    await request
+    expect(acquire).toHaveBeenCalledTimes(1)
+    acquire.mockRestore()
+  })
 })
