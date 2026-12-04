@@ -1192,7 +1192,9 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
   ) {
     const windowLow = currentDist.min[0]!.toNumber()
     const windowHigh = currentDist.max[currentDist.max.length - 1]!.toNumber()
-    const requestKey = `${low}|${high}`
+    // Keyed on the pair and the tick width too: another grid (pair switch, width change) may
+    // need widening again for the same bounds.
+    const requestKey = `${low}|${high}|${state.precision}|${currentPairKey()}`
     const outside =
       (hasLow && (low as number) < windowLow) || (hasHigh && (high as number) > windowHigh)
     if (outside && widenedForRequest !== requestKey) {
@@ -1338,6 +1340,7 @@ const applyRouteOverrides = () => {
     pendingRouteRange = { low, high }
     // A genuine inbound request: its bounds are the exact ones (re-assertions are not).
     exactRouteRange = { low, high }
+    widenedForRequest = null
     applyRouteBoundsIfReady('route-query')
   } else {
     pendingRouteRange = null
@@ -1836,6 +1839,7 @@ const fetchData = async () => {
         high: routeHighOverride
       }
       exactRouteRange = { ...pendingRouteRange }
+      widenedForRequest = null
       applyRouteBoundsIfReady('cypress-bypass')
     }
     // A re-run for the SAME pair (route pair-order redirect, settings sync, sign-in) keeps
@@ -4581,6 +4585,7 @@ watch(
     }
     pendingRouteRange = { low: range.min, high: range.max }
     exactRouteRange = { low: range.min, high: range.max }
+    widenedForRequest = null
     applyRouteBoundsIfReady('liquidity-chart-selection')
   }
 )
@@ -4801,6 +4806,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
       }
       pendingRouteRange = { low, high }
       exactRouteRange = { low, high }
+      widenedForRequest = null
       applyRouteBoundsIfReady('debug-force')
       void nextTick(() => applyRouteBoundsIfReady('debug-force'))
     }

@@ -196,9 +196,6 @@ const loadNetwork = (
   // resolve after the new one's — without this guard its stale result would
   // silently overwrite the fresh graph.
   const generation = ++state.generation
-  // Any new load supersedes an older unknown-asset retry chain of this network (a reload
-  // that succeeds through the reporter makes it pointless).
-  unknownAssetChain.set(network, (unknownAssetChain.get(network) ?? 0) + 1)
   state.loading = true
   state.error = null
 
@@ -245,6 +242,9 @@ const loadNetwork = (
     // already started and even finished by now — discard this stale result
     // entirely rather than let it clobber the fresher one.
     if (state.generation !== generation) return
+    // A reload that got the pools from the reporter makes an older retry chain pointless; a
+    // run that got no pool list at all leaves it running (supersede only with a result).
+    if (!reporterFailed) unknownAssetChain.set(network, (unknownAssetChain.get(network) ?? 0) + 1)
     // Only the current run registers (and retries): a superseded run's older pool list
     // must not take over the retry chain of the newer one.
     if (onChainSucceeded) void registerUnknownPoolAssets(network, getAlgod, pairPools)

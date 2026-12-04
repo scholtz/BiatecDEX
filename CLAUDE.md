@@ -102,7 +102,9 @@ Frontend consumers — all must take their bins from the package, never walk the
   `snapMin/MaxPriceToGrid` and **clamp at the first/last bin**; tick width is chosen as a
   localized **tick type** (`selectTickType`/`currentTickType`, labels under
   `components.addLiquidity.tickTypes.*` in all 10 locales) that maps to `state.precision`;
-  pool bounds from the route query pin exactly through `activeRouteRange`.
+  pool bounds from the route query pin through `activeRouteRange` - exactly in the 'single'/'wall' shapes; in
+the bin shapes they are placed on the selected width's grid bins they land on (the funded bins; a link outside
+the grid window widens it first).
   - **Reactive-loop hazard:** `setChartData` writes `state.distribution` and calls
     `setSliderAndTick` → `initPriceDecimalsState` → `setChartData`, guarded only by the
     `lastDistributionParams` equality check. Do NOT add a `watch(() => state.distribution)`
