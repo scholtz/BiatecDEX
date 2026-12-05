@@ -29,8 +29,8 @@ vi.mock('@/service/AssetsService', () => ({
     customAssetsVersion,
     getAsset: vi.fn(() => undefined),
     getAssets: vi.fn(() => []),
-    getAssetById: vi.fn((id: bigint, network?: string) =>
-      registry.find((a) => BigInt(a.assetId) === id && (!network || a.network === network))
+    getAssetById: vi.fn((id: number | bigint, network?: string) =>
+      registry.find((a) => Number(a.assetId) === Number(id) && (!network || a.network === network))
     ),
     // Both codes cannot be resolved to a corrected pair yet (the currency is a placeholder).
     selectPrimaryAsset: vi.fn(() => undefined)

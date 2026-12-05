@@ -225,6 +225,7 @@ const makeMenu = () => {
             class: isActive ? 'active-network-item' : undefined,
             command: async () => {
               const switched = store.state.env !== chain
+              const previousEnv = store.state.env
               // The node in use before the switch: a refused switch goes back to it, not to
               // the previous network's default node (a custom algod from Settings stays).
               const previousNode = {
@@ -295,11 +296,12 @@ const makeMenu = () => {
                 // route of another network never load again.
                 const routeNetwork = route.params.network as string | undefined
                 if (failure && routeNetwork && routeNetwork !== store.state.env) {
-                  // The node goes back only with a switch that was made here: a drifted route's
-                  // network gets its own defaults, never the active network's algod.
+                  // The node goes back only to the network it belonged to (a switch made here,
+                  // refused): any other network - a drifted route's - gets its own defaults,
+                  // never another chain's algod.
                   store.setChain(
                     routeNetwork as Parameters<typeof store.setChain>[0],
-                    switched ? previousNode : undefined
+                    switched && routeNetwork === previousEnv ? previousNode : undefined
                   )
                 }
               } else {

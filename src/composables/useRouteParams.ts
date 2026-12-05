@@ -376,7 +376,7 @@ export function useRouteParams() {
       if (!current?.asset || !current.currency) return
       const corrected = (side: IAsset): IAsset => {
         if (side.decimalsUnknown !== true || side.network !== env) return side
-        const entry = AssetsService.getAssetById(BigInt(side.assetId), env)
+        const entry = AssetsService.getAssetById(Number(side.assetId), env)
         return entry && correct(entry) ? entry : side
       }
       const asset = corrected(current.asset)
