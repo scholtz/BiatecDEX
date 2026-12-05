@@ -518,7 +518,10 @@ export const useAppStore = defineStore('app', () => {
       state.currencyName = currency.name
       state.currencySymbol = currency.symbol
     }
-    if (asset && currency && (routeAsset || routeCurrency)) {
+    // The route's pair only when BOTH its sides resolved; a side not registered yet is left
+    // to useRouteParams (a pair of another network is still replaced below: the store never
+    // keeps another chain's pair).
+    if (asset && currency && routeAsset && routeCurrency) {
       // Anti-freeze rule 2: through setPairIfChanged, both sides in ONE write.
       setPairIfChanged(state, { ...state.pair, asset, currency })
     }

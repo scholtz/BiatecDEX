@@ -88,8 +88,14 @@ export function useRouteParams() {
         placeholderLookups.add(lookupKey)
         // Inside the chain: building the client can throw (bad node settings), which must
         // not reject findAsset - the placeholder still resolves the route.
+        // The client is built in a later microtask: if the network changed by then, that
+        // client is another chain's - its answer for this id is an unrelated asset.
         void Promise.resolve()
-          .then(() => fetchAlgodAssetParams(algodForEnv(store.state), [placeholderId]))
+          .then(() =>
+            store.state.env === network
+              ? fetchAlgodAssetParams(algodForEnv(store.state), [placeholderId])
+              : new Map<number, AlgodAssetParams>()
+          )
           .then((found) => {
             const params = found.get(placeholderId)
             if (params) {
@@ -265,6 +271,18 @@ export function useRouteParams() {
               }
         )
       }
+      return
+    }
+    // One side resolved and equal to the code kept on the other side (the other route side
+    // not resolvable yet): writing it would make the codes name one asset twice while the
+    // pair says another - leave both as they are.
+    if (
+      (assetResolved === null) !== (currencyResolved === null) &&
+      isSelfPair(
+        assetResolved ?? AssetsService.getAsset(store.state.assetCode, network),
+        currencyResolved ?? AssetsService.getAsset(store.state.currencyCode, network)
+      )
+    ) {
       return
     }
 

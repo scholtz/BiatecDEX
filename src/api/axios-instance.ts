@@ -45,6 +45,18 @@ const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.o
 // the stuck one ending)
 const probeRequests = new WeakMap<object, number | null>()
 
+/**
+ * Records the probe slot a request claimed, for the wrapper below: a rejection that is no
+ * AxiosError (transformRequest throwing, ...) never reaches the release in the response
+ * interceptor, and the slot would block every reporter call for 50 s. A class instance on
+ * purpose: axios' config merge copies plain objects, which would hide the write.
+ */
+class ProbeHolder {
+  origin: string | null = null
+  probe: number | null = null
+}
+type ProbeHolderConfig = { probeHolder?: ProbeHolder }
+
 instance.interceptors.request.use(async (cfg) => {
   const url = urlOf(cfg)
   const origin = url?.origin ?? null
@@ -71,7 +83,15 @@ instance.interceptors.request.use(async (cfg) => {
   if (origin) {
     const access = tradeApiBreaker.acquire(origin)
     if (access === 'blocked') throw new TradeApiUnavailableError(origin)
-    if (access === 'probe') probeRequests.set(cfg, tradeApiBreaker.currentProbe(origin))
+    if (access === 'probe') {
+      const probe = tradeApiBreaker.currentProbe(origin)
+      probeRequests.set(cfg, probe)
+      const holder = (cfg as ProbeHolderConfig).probeHolder
+      if (holder) {
+        holder.origin = origin
+        holder.probe = probe
+      }
+    }
   }
   // endsWith: a reporter served under a path prefix (VITE_TRADE_API_*) matches too.
   if (
@@ -110,5 +130,14 @@ instance.interceptors.response.use(
 )
 
 export const axiosInstance = <R = unknown>(config: AxiosRequestConfig) => {
-  return instance.request<R>(config)
+  const holder = new ProbeHolder()
+  const request: AxiosRequestConfig & ProbeHolderConfig = { ...config, probeHolder: holder }
+  // `unknown`: a rejected request carries an untyped reason; it is passed on unchanged.
+  return instance.request<R>(request).catch((error: unknown) => {
+    // An AxiosError was settled by the response interceptor (failure, answer or release).
+    if (!axios.isAxiosError(error) && holder.origin !== null) {
+      tradeApiBreaker.releaseProbe(holder.origin, holder.probe)
+    }
+    throw error
+  })
 }

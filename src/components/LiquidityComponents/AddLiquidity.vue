@@ -2183,6 +2183,16 @@ watch(
     }
   }
 )
+// checkLoad (pool list, pool pin) skips a route of another network - the header's switch
+// whose navigation has not landed yet. Once the route reaches the active network, it runs
+// again, or the form would keep the previous network's pools (#110).
+watch(
+  () => route.params.network,
+  (network, previous) => {
+    if (state.e2eLocked || network === previous || network !== store.state.env) return
+    void checkLoad()
+  }
+)
 watch(
   () => state.prices[0],
   () => {

@@ -78,8 +78,12 @@ describe('setChain applies the route of the chain it sets (#110)', () => {
       currencyCode: 'ALGO'
     })
     store.setChain('mainnet-v1.0')
-    expect(store.state.currencyCode).toBe('ALGO')
-    expect(store.state.assetCode).not.toBe('ALGO')
+    // Never ALGO/ALGO; ALGO stays one side, and the codes describe the pair in the store
+    // (canonical order - the unresolved route side is left to useRouteParams).
+    expect(store.state.assetCode).not.toBe(store.state.currencyCode)
+    expect([store.state.assetCode, store.state.currencyCode]).toContain('ALGO')
     expect(store.state.pair.asset.assetId).not.toBe(store.state.pair.currency.assetId)
+    expect(store.state.pair.asset.code).toBe(store.state.assetCode)
+    expect(store.state.pair.currency.code).toBe(store.state.currencyCode)
   })
 })

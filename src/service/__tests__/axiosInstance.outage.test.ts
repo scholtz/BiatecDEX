@@ -189,4 +189,39 @@ describe('axiosInstance probe ownership and slow paths (#110)', () => {
     ).rejects.toBeInstanceOf(TradeApiUnavailableError)
     expect(getAuthToken).not.toHaveBeenCalled()
   })
+
+  // Review (#110): a probe rejected with a non-Axios error (transformRequest throwing) held
+  // the half-open slot for 50 s - every other reporter call failed fast meanwhile.
+  it('frees the probe slot when the probe fails with a non-Axios error', async () => {
+    vi.useFakeTimers()
+    try {
+      const base = freshBase()
+      const down = vi.fn((config: InternalAxiosRequestConfig) =>
+        Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
+      )
+      await expect(axiosInstance({ url: `${base}/api/pool`, adapter: down })).rejects.toThrow()
+      await expect(
+        axiosInstance({ url: `${base}/api/asset-stat`, adapter: down })
+      ).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(31_000)
+      const adapter = vi.fn(ok)
+      await expect(
+        axiosInstance({
+          url: `${base}/api/asset`,
+          adapter,
+          transformRequest: [
+            () => {
+              throw new TypeError('cannot serialize')
+            }
+          ]
+        })
+      ).rejects.toBeInstanceOf(TypeError)
+      // The slot is free again: the next request is sent (as the new probe).
+      const next = vi.fn(ok)
+      await axiosInstance({ url: `${base}/api/pool`, adapter: next })
+      expect(next).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
