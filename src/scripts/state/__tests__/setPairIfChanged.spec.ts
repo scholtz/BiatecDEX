@@ -83,4 +83,14 @@ describe('setPairIfChanged', () => {
     const state = { pair: undefined as unknown as StorePair }
     expect(setPairIfChanged(state, { invert: false, asset: usdc, currency: tAlgo })).toBe(true)
   })
+
+  // #110: an alias and the code it names (mainnet USDC -> USD) resolve to ONE asset; such a
+  // "pair" is never written (pools, depth and deposits would run for an asset vs itself).
+  it('never writes the same asset on both sides', () => {
+    const state = { pair: { invert: false, asset: usdc, currency: tAlgo } as StorePair }
+    const alias = { ...usdc, code: 'USDC-alias' }
+    expect(setPairIfChanged(state, { invert: false, asset: usdc, currency: alias })).toBe(false)
+    expect(state.pair.asset).toBe(usdc)
+    expect(state.pair.currency).toBe(tAlgo)
+  })
 })

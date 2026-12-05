@@ -39,11 +39,23 @@ export const isTradeApiOutage = (error: unknown): boolean => {
 }
 
 export interface TradeApiBreaker {
+  /**
+   * 'pass' (closed), 'probe' (half-open: this request holds the one probe slot) or
+   * 'blocked' (fail fast).
+   */
+  acquire(key: string): 'pass' | 'probe' | 'blocked'
+  /** What `acquire` would answer now, WITHOUT claiming the probe slot. */
+  peek(key: string): 'pass' | 'probe' | 'blocked'
   /** Whether a request to `key` may be sent now (claims the probe slot when half-open). */
   tryAcquire(key: string): boolean
   recordSuccess(key: string): void
-  /** A request ended with neither an answer nor an outage (e.g. cancelled): frees the probe slot. */
-  releaseProbe(key: string): void
+  /** Start time of the probe holding the slot (its identity), or null. */
+  currentProbe(key: string): number | null
+  /**
+   * A request ended with neither an answer nor an outage (e.g. cancelled): frees the probe
+   * slot - only if `probe` (from currentProbe at acquire time) still holds it.
+   */
+  releaseProbe(key: string, probe?: number | null): void
   /** `endpoint` (URL path): the breaker opens only once different endpoints failed. */
   recordFailure(key: string, endpoint?: string): void
   /** Whether `key` is currently considered down (cooldown running or awaiting a probe). */
@@ -93,24 +105,41 @@ export const createTradeApiBreaker = (
   const now = options.now ?? (() => Date.now())
   const entries = new Map<string, BreakerEntry>()
 
+  const peek = (key: string): 'pass' | 'probe' | 'blocked' => {
+    const entry = entries.get(key)
+    if (!entry || !tripped(entry)) return 'pass'
+    const t = now()
+    if (t < entry.openUntil) return 'blocked'
+    // Half-open: one probe at a time. A probe that never reported back (should not
+    // happen - every request has a deadline) frees the slot after probeTimeoutMs.
+    if (entry.probeStartedAt !== null && t - entry.probeStartedAt < probeTimeoutMs) {
+      return 'blocked'
+    }
+    return 'probe'
+  }
+  const acquire = (key: string): 'pass' | 'probe' | 'blocked' => {
+    const access = peek(key)
+    if (access === 'probe') entries.get(key)!.probeStartedAt = now()
+    return access
+  }
+
   return {
+    acquire,
+    peek,
     tryAcquire(key) {
-      const entry = entries.get(key)
-      if (!entry || !tripped(entry)) return true
-      const t = now()
-      if (t < entry.openUntil) return false
-      // Half-open: one probe at a time. A probe that never reported back (should not
-      // happen - every request has a deadline) frees the slot after probeTimeoutMs.
-      if (entry.probeStartedAt !== null && t - entry.probeStartedAt < probeTimeoutMs) return false
-      entry.probeStartedAt = t
-      return true
+      return acquire(key) !== 'blocked'
     },
     recordSuccess(key) {
       entries.delete(key)
     },
-    releaseProbe(key) {
+    currentProbe(key) {
+      return entries.get(key)?.probeStartedAt ?? null
+    },
+    releaseProbe(key, probe) {
       const entry = entries.get(key)
-      if (entry) entry.probeStartedAt = null
+      if (!entry) return
+      if (probe !== undefined && entry.probeStartedAt !== probe) return
+      entry.probeStartedAt = null
     },
     recordFailure(key, endpoint = '') {
       const t = now()

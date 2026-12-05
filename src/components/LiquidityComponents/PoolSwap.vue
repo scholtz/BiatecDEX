@@ -32,6 +32,10 @@ const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 const store = useAppStore()
+// Only the latest loadPool() writes: a slower earlier run (e.g. the previous pool, waiting
+// on an algod asset lookup) must not overwrite the current pool's state. Declared at the top
+// (watchers below read it; anti-freeze rule 7).
+let poolLoadToken = 0
 // Declared before any (async) loader uses it - see CLAUDE.md anti-freeze rule 7.
 const poolSwapAlgod = () => algodForEnv(store.state)
 const props = defineProps<{
@@ -107,7 +111,20 @@ watch(
         }
         return
       }
-      await loadAccountBalances(state.assetAId, state.assetBId)
+      // Stale once a pool load started after this call (pool switch meanwhile).
+      // ...or once the signed-in account changed (sign-out clears the form meanwhile).
+      // (and once the pool's assets differ from those asked about - a pool load already in
+      // flight when this started does not bump the token)
+      const loadTokenAtStart = poolLoadToken
+      const [assetA, assetB] = [state.assetAId, state.assetBId]
+      await loadAccountBalances(
+        assetA,
+        assetB,
+        () =>
+          poolLoadToken !== loadTokenAtStart ||
+          state.assetAId !== assetA ||
+          state.assetBId !== assetB
+      )
     } else {
       state.userBalanceA = 0n
       state.userBalanceB = 0n
@@ -159,7 +176,13 @@ const extractAmount = (a: RawAssetHolding): bigint => {
 // on auth state - the pool/asset data passed in here is public and may already
 // be loaded, so this never re-fetches it. Called both from loadPool() (initial
 // load / route changes) and directly on login (skipping the pool re-fetch).
-const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
+// `stale`: true once a newer pool load started - then nothing is written (#110), or the
+// previous pool's balances would land on the current pool.
+const loadAccountBalances = async (
+  assetAId: bigint,
+  assetBId: bigint,
+  stale: () => boolean = () => false
+) => {
   state.balancesLoaded = false
   if (!authStore.isAuthenticated || !authStore.account || !store.state.clientConfig) {
     state.userBalanceA = 0n
@@ -170,9 +193,17 @@ const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
     // usable, and must not silently leave userBalanceA/B at a stale/zero value
     // that then gets treated as "confirmed zero balance" - see balancesLoaded.
     try {
+      const account = authStore.account
       const accountInfo = await store.state.clientConfig.algorand.client.algod
-        .accountInformation(authStore.account)
+        .accountInformation(account)
         .do()
+      if (stale()) return
+      // Another account (or none) meanwhile: never write these balances; load the current
+      // account's instead (a sign-in during a pool load must still end with balances).
+      if (authStore.account !== account) {
+        if (authStore.account) await loadAccountBalances(assetAId, assetBId, stale)
+        return
+      }
 
       if (assetAId > 0n) {
         const holding = accountInfo.assets?.find((asset) => extractAssetId(asset) === assetAId)
@@ -188,6 +219,7 @@ const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
       }
       state.balancesLoaded = true
     } catch (err) {
+      if (stale()) return
       console.error('Error loading account balances for swap:', err)
       toast.add({
         severity: 'warn',
@@ -218,9 +250,6 @@ const loadAccountBalances = async (assetAId: bigint, assetBId: bigint) => {
   calculateSwapAmount()
 }
 
-// Only the latest loadPool() writes: a slower earlier run (e.g. the previous pool, waiting
-// on an algod asset lookup) must not overwrite the current pool's state.
-let poolLoadToken = 0
 const loadPool = async () => {
   const loadToken = ++poolLoadToken
   const stale = () => loadToken !== poolLoadToken
@@ -291,7 +320,7 @@ const loadPool = async () => {
       throw new Error(t('components.poolSwap.errorPoolAssetsNotFound'))
     }
 
-    await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB)
+    await loadAccountBalances(stateGlobal.assetA, stateGlobal.assetB, stale)
   } catch (err) {
     // A superseded run's failure must not wipe the pool the current run loaded.
     if (stale()) return

@@ -11,6 +11,8 @@ vi.mock('@/stores/app')
 vi.mock('@/service/AssetsService')
 vi.mock('@/service/tradeApi')
 vi.mock('vue-router', () => ({
+  // No router: the self-pair URL correction is not exercised here.
+  useRouter: () => undefined,
   useRoute: () => ({
     params: {
       network: 'mainnet-v1.0',

@@ -39,18 +39,37 @@ const urlOf = (config: AxiosRequestConfig): URL | null => {
 }
 const originOf = (config: AxiosRequestConfig): string | null => urlOf(config)?.origin ?? null
 
+// Requests that hold the breaker's half-open probe slot: only such a request may free the
+// slot when it ends without an answer (#110) - not just any cancelled request.
+// (value: the probe's start time - a newer probe admitted after a stuck one is not freed by
+// the stuck one ending)
+const probeRequests = new WeakMap<object, number | null>()
+
+/**
+ * Records the probe slot a request claimed, for the wrapper below: a rejection that is no
+ * AxiosError (transformRequest throwing, ...) never reaches the release in the response
+ * interceptor, and the slot would block every reporter call for 50 s. A class instance on
+ * purpose: axios' config merge copies plain objects, which would hide the write.
+ */
+class ProbeHolder {
+  origin: string | null = null
+  probe: number | null = null
+}
+type ProbeHolderConfig = { probeHolder?: ProbeHolder }
+
 instance.interceptors.request.use(async (cfg) => {
-  // A reporter that just failed is skipped for a cooldown, so callers reach their
-  // on-chain fallback at once instead of each waiting for its own timeout.
   const url = urlOf(cfg)
   const origin = url?.origin ?? null
-  if (origin && !tradeApiBreaker.tryAcquire(origin)) {
+  // A reporter that just failed is skipped for a cooldown, so callers reach their
+  // on-chain fallback at once instead of each waiting for its own timeout - checked before
+  // the token, which costs an algod round trip (peek: no probe slot is claimed yet).
+  if (origin && tradeApiBreaker.peek(origin) === 'blocked') {
     throw new TradeApiUnavailableError(origin)
   }
-  if (cfg.timeout === TRADE_API_TIMEOUT_MS && url && SLOW_PATHS.includes(url.pathname)) {
-    cfg.timeout = TRADE_API_SLOW_TIMEOUT_MS
-  }
-  // Attach ARC-0014 Authorization automatically, unless the caller set one.
+  // Attach ARC-0014 Authorization automatically, unless the caller set one. BEFORE the
+  // probe slot is claimed below: the token waits on algod (no deadline), and a half-open
+  // probe slot claimed first would be held - every other request failing fast - for that
+  // wait.
   if (!cfg.headers.has('Authorization')) {
     try {
       // Not under the request deadline: the token depends only on algod (not on the
@@ -59,6 +78,28 @@ instance.interceptors.request.use(async (cfg) => {
     } catch {
       // ignore token failures; request proceeds unauthenticated
     }
+  }
+  // The breaker may have changed during the token wait: ask again, now claiming the slot.
+  if (origin) {
+    const access = tradeApiBreaker.acquire(origin)
+    if (access === 'blocked') throw new TradeApiUnavailableError(origin)
+    if (access === 'probe') {
+      const probe = tradeApiBreaker.currentProbe(origin)
+      probeRequests.set(cfg, probe)
+      const holder = (cfg as ProbeHolderConfig).probeHolder
+      if (holder) {
+        holder.origin = origin
+        holder.probe = probe
+      }
+    }
+  }
+  // endsWith: a reporter served under a path prefix (VITE_TRADE_API_*) matches too.
+  if (
+    cfg.timeout === TRADE_API_TIMEOUT_MS &&
+    url &&
+    SLOW_PATHS.some((path) => url.pathname.endsWith(path))
+  ) {
+    cfg.timeout = TRADE_API_SLOW_TIMEOUT_MS
   }
   return cfg
 })
@@ -79,13 +120,26 @@ instance.interceptors.response.use(
       // Any other HTTP answer (404, 401, ...) proves the reporter is reachable: close the
       // breaker, or a probe answered with a 4xx would keep it half-open.
       else if (origin && error.response) tradeApiBreaker.recordSuccess(origin)
-      // Neither (e.g. cancelled): a half-open probe must not hold its slot for 50 s.
-      else if (origin) tradeApiBreaker.releaseProbe(origin)
+      // Neither (e.g. cancelled): the half-open probe must not hold its slot for 50 s.
+      else if (origin && probeRequests.has(error.config)) {
+        tradeApiBreaker.releaseProbe(origin, probeRequests.get(error.config))
+      }
     }
     return Promise.reject(error)
   }
 )
 
 export const axiosInstance = <R = unknown>(config: AxiosRequestConfig) => {
-  return instance.request<R>(config)
+  const holder = new ProbeHolder()
+  const request: AxiosRequestConfig & ProbeHolderConfig = { ...config, probeHolder: holder }
+  // `unknown`: a rejected request carries an untyped reason; it is passed on unchanged.
+  return instance.request<R>(request).catch((error: unknown) => {
+    // An AxiosError was settled by the response interceptor (failure, answer or release).
+    // The release is identity-guarded (only this request's own probe), so it is also safe for
+    // an Axios error whose config the interceptor did not recognise (a cloned config).
+    if (holder.origin !== null && !(axios.isAxiosError(error) && error.response)) {
+      tradeApiBreaker.releaseProbe(holder.origin, holder.probe)
+    }
+    throw error
+  })
 }

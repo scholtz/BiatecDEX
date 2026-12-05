@@ -4,6 +4,7 @@
     "assetDecimalsCorrected": "Údaje o aktíve {asset} sa práve načítali z blockchainu. Skontrolujte prosím cenu a sumy a skúste to znova.",
     "accountLoadTimeout": "Uzol blockchainu neodpovedal včas. Zostatky sa čoskoro načítajú znova.",
     "tradeReporterUnavailable": "služba histórie obchodov je dočasne nedostupná - samotné obchodovanie funguje ako zvyčajne",
+    "pairChangedRetry": "Obchodný pár sa zmenil počas prípravy príkazu. Skontrolujte prosím príkaz a skúste to znova.",
     "languages": {
       "en": "Angličtina",
       "sk": "Slovenčina",

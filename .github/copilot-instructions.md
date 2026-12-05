@@ -180,6 +180,12 @@ the tab. Every change must respect these rules:
    writes when the pair differs semantically. A fresh-but-identical object is a
    reactive change: it re-fires every watcher of that object across all mounted
    components. Apply the same compare-before-write pattern to any new shared state.
+   A self-pair (`isSelfPair`: the same asset on both sides, e.g. an alias and the code
+   it names - USDC/USD on mainnet) is refused by `setPairIfChanged` and
+   `AssetsService.selectPrimaryAsset` (no sides): write both sides of a pair in ONE call
+   (or neither), keep `assetCode`/`currencyCode` equal to the pair's sides, and let a route
+   naming a not-yet-registered side keep the current pair until `useRouteParams` resolves
+   both. The URL is put back on the shown pair once (breaker-guarded, without low/high).
 3. **Watchers must not unconditionally write state they (transitively) watch.**
    Guard writes with equality checks or `isApplying*`-style re-entrancy flags (see
    AddLiquidity's `isApplyingRouteRange` / `isSyncingSingleSlider`), and make sure
@@ -198,6 +204,14 @@ the tab. Every change must respect these rules:
    `replaceState` and fails when a navigation performs unbounded history updates.
    When you touch routing, pair ordering, network switching, or watcher-based pair
    sync, add the new scenario to that spec.
+6. **A network switch from the header must not be undone by the old page.** Between
+   `setChain(new)` and the landing of the header's navigation the route still names the
+   OLD network. The header therefore reads the new codes right after `setChain`, lets the
+   watcher flush run (`await nextTick()`: a route-query write there would otherwise start
+   the later navigation and cancel the switch), then navigates. Page code that syncs from
+   the route (`AddLiquidity`'s `checkLoad` / `syncStorePairWithRoute`) ignores a route
+   whose `network` differs from `store.state.env`, and never calls `setChain` itself:
+   `useRouteParams` owns route -> network (it switched the app back before).
 
 ### Styling
 
@@ -1183,6 +1197,24 @@ wiring instead of re-reading the whole file:
   `state.minPriceTrade`/`maxPriceTrade` directly to the requested values, then separately
   snaps `state.prices` (the slider's bucket-index pair) to the closest existing
   `state.distribution.min[]`/`max[]` entries.
+- Snap and pin must agree (#110, `playwright/add-liquidity-offgrid-pin.spec.ts`): the pin is
+  placed where it is applied - `applyRouteBoundsIfReady` puts a request on the grid bins it
+  lands on in the bin shapes (the funded bins) and keeps it exact in 'single' / 'wall'; the
+  request's exact bounds are kept in `exactRouteRange` and re-applied on a shape change.
+  `snapMin/MaxPriceToGrid` never move a pinned bound. An off-grid pin (0.02-0.022 on wide
+  ticks) otherwise ping-ponged with the snap for ever - a frozen tab.
+- Pool links (`scripts/clamm/poolLinkShape.ts`, used by MyLiquidity's link builder and by
+  `applyPoolRangeShape` when the link names no `?shape=`): 'focused' only when the pool's bounds
+  are boundaries of that width's grid, else 'single' (an off-grid legacy pool can only be
+  joined exactly); an explicit `?shape=` is always respected.
+- `setSliderAndTick`'s no-distribution branch never overwrites pinned bounds, derives nothing
+  from a zero mid price and writes only changed values: every 'single'-shape link with
+  `low`/`high` froze the tab (0 bounds vs the pin, fresh `prices` array each pass).
+- A `fetchData()` re-run for the same pair keeps a manual mid price and a price editor the
+  USER opened (`midPriceSource === 'manual' || (userEditingMidPrice && showPriceForm)` with
+  the same pair key; `userEditingMidPrice` is set only by "Change price" and cleared when the
+  editor closes). A forced re-resolve (`resolvePriceDespiteEditor`, after a decimals
+  placeholder was corrected) bypasses the editor case and closes the editor.
 - `releaseRoutePriceRange()` (wired to slider/InputNumber `@change`/`@input`) is the
   user-edit escape hatch: clears the pin and the `low`/`high` route query the moment the
   user takes over, so the pin can't fight their drag. Don't add a new inbound sync
@@ -1255,8 +1287,9 @@ warns. Known limit: age uses the browser clock, so a clock > 60 s ahead shows a 
 - **Setting**: `store.state.chartProvider` (`'biatec' | 'vestige'`, default `'biatec'`). It is the only persisted
   store setting: read from `localStorage['biatecdex.chartProvider']` when the store is created (only the two known
   values are accepted, storage errors are swallowed) and written ONLY by `setChartProvider()` (`stores/app.ts`).
-  No store watcher: `resetConfiguration` replaces the state object, which would orphan it (do not switch the reset to
-  `Object.assign`: that would write `pair`, `env` and the clients without `setChain`). Reset clears storage and
+  No store watcher: the preference changes only on a user's choice. `resetConfiguration` resets the state IN PLACE
+  (`freshDefaults()` copies, `pair` through `setPairIfChanged`) and then calls `setChain` for the default network
+  (`forgetNodeConfiguration` first), so the clients and node are rebuilt (#110). Reset clears storage and
   leaves `'biatec'`. The Settings `SelectButton` (trading card, `data-cy="chart-provider-select"`)
   shows the saved preference, disables the providers `chartProvidersForNetwork` lacks, and adds a note
   (`views.settings.chart.fallback` / `noneOnNetwork`) when the chart shows another provider or none.
@@ -1361,7 +1394,9 @@ connections, answers 5xx, or answers empty (#108). The reporter only accelerates
   different endpoints, or three of one (`isTradeApiOutage`: no answer, timeout, 502/503/504 - not 404/429/500, which a
   running reporter answers; failures older than the cooldown expire) open it for 30 s - the policy and its accepted
   trade-offs are written at `tripped`, change them deliberately; meanwhile requests fail at once with `TradeApiUnavailableError` (never counted as a failure); then one
-  probe (slot held 50 s) decides, and any HTTP answer closes it. Callers must treat any throw as "fall back", not
+  probe (slot held 50 s) decides, and any HTTP answer closes it. `peek` is the read-only
+  fast-fail check made before the ARC-14 token is fetched, `acquire` (peek + claim of the probe slot) runs after it,
+  and `releaseProbe` (identity-guarded) frees the slot when a request ends without an answer. Callers must treat any throw as "fall back", not
   only `isTradeApiConfigured() === false`.
 - Fallbacks never register an asset with guessed decimals: `scripts/algo/algodAssetParams.ts`
   (`fetchAlgodAssetParams`, bounded concurrency, unknown params left out) supplies name/unit/decimals in
@@ -1384,5 +1419,10 @@ connections, answers 5xx, or answers empty (#108). The reporter only accelerates
   and lists rows whose USD TVL is unknown when their pools hold liquidity (`isExploreAssetVisible`; TVL shows `—`).
 - `AssetInfo.vue`'s pair header resolves the current pair from the top-level route codes (rule 8), not from
   `store.state.pair.asset` - otherwise it showed the store's initial EUR/USD until the pair list loaded.
+- #110 follow-ups: `getAsset(code, network)` never returns another network's entry (native asset excepted;
+  catalog `aliases`, e.g. mainnet USD answers `USDC`); Settings' algod presets switch the network
+  (`applyAlgodPreset`) and `setChain('dockernet-v1')` configures the localhost algod; `getSessionAccount` keeps the
+  ARC-76 session account per session (the token is still made per request); AccountInfo / Add Liquidity show no
+  balance for `decimalsUnknown` assets (`formatAssetAmount`); `usePoolPairs` retries unknown asset ids (bounded).
 - Regression: `playwright/trade-reporter-down.spec.ts` (hang / refused / 503 / empty; trade page depth + header,
   liquidity pools, Explore rows, signed-in order reaching the ARC-76 prompt).

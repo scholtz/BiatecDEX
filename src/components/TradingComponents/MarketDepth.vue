@@ -2,7 +2,7 @@
 import { formatSmartNumber } from '@/scripts/common/formatSmartNumber'
 import Card from 'primevue/card'
 import Button from 'primevue/button'
-import { onBeforeUnmount, onMounted, reactive, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { useToast } from 'primevue/usetoast'
 import ProgressSpinner from 'primevue/progressspinner'
@@ -40,16 +40,31 @@ const sorterOffers = (a: IQuoteWithAmount, b: IQuoteWithAmount) => {
 const sorterBids = (a: IQuoteWithAmount, b: IQuoteWithAmount) => {
   return a.baseAmount - b.baseAmount
 }
-const fetchData = async () => {
+// Only the latest refresh may write: a pair correction (decimals learned from algod) starts a
+// second one while the first is in flight, and an older answer scaled with the old decimals
+// must never land after a newer one.
+let fetchRun = 0
+/** Resolves true when this refresh's mid price is scaled right (decimals known throughout). */
+const fetchData = async (): Promise<boolean> => {
+  const run = ++fetchRun
   try {
     state.fetchingQuotes = true
+    // Read before the awaits: the quotes below are scaled by THESE decimals, and a correction
+    // landing mid-fetch must not make a mis-scaled mid price look right.
+    const decimalsKnownAtStart = pairDecimalsKnown.value
     // One quoter per refresh: both sides share its router-outage memo (createDepthQuoter).
     const quote = createNetworkDepthQuoter(store.state.env)
     await Promise.allSettled([fetchBids(store.state, quote), fetchOffers(store.state, quote)])
+    if (run !== fetchRun) return false
     state.fetchingQuotes = false
 
     const midAndRange = calculateMidAndRange(store.state)
-    if (midAndRange) {
+    // With a side's decimals unknown (#108 placeholder) the mid price is mis-scaled: it is
+    // kept for the depth only (shown as '—'), never copied into the order form or the title.
+    if (midAndRange && !(decimalsKnownAtStart && pairDecimalsKnown.value)) {
+      state.midPrice = midAndRange.midPrice
+      state.midRange = midAndRange.midRange
+    } else if (midAndRange) {
       state.midPrice = midAndRange.midPrice
       state.midRange = midAndRange.midRange
 
@@ -64,8 +79,10 @@ const fetchData = async () => {
       if (store.state.price == 0) {
         store.state.price = state.midPrice
       }
+      return decimalsKnownAtStart
     }
   } catch (exc) {
+    if (run !== fetchRun) return false
     console.error(exc)
     toast.add({
       severity: 'error',
@@ -73,13 +90,18 @@ const fetchData = async () => {
       life: 5000
     })
   }
+  return false
 }
 
 onMounted(async () => {
   store.state.bids = {}
   store.state.offers = {}
-  await fetchData()
-  store.state.price = state.midPrice
+  const trusted = await fetchData()
+  // A mid price scaled with known decimals goes to the order form; an empty book resets the
+  // price (the previous pair's must not stay); a mis-scaled one (placeholder decimals) is
+  // left out.
+  if (trusted) store.state.price = state.midPrice
+  else if (state.midPrice === 0) store.state.price = 0
 })
 watch(
   () => store.state.pair,
@@ -107,12 +129,26 @@ const rowPrice = (row: IQuoteWithAmount, side: OrderSide): number =>
 const rowQuantity = (row: IQuoteWithAmount): number =>
   Number(row.amount) / 10 ** store.state.pair.currency.decimals
 
+// A pair side registered as a decimals placeholder (#108, reporter down) stores decimals 0:
+// amounts and prices scaled with it are off by orders of magnitude, so the depth shows '—'
+// and a row click does not copy them into the order form until the decimals are known (#110).
+// Tracks the top-level pair object (rule 8): a corrected side is always written as a NEW
+// pair through setPairIfChanged, and the depth scales with this very pair's decimals, so the
+// mask follows exactly what the numbers are computed with.
+const pairDecimalsKnown = computed(() => {
+  const pair = store.state.pair
+  return !pair.asset.decimalsUnknown && !pair.currency.decimalsUnknown
+})
+const UNKNOWN = '—'
+
 const setBid = (bid: IQuoteWithAmount) => {
+  if (!pairDecimalsKnown.value) return
   store.state.price = rowPrice(bid, 'sell')
   store.state.quantity = rowQuantity(bid)
   store.state.side = 1
 }
 const setOffer = (offer: IQuoteWithAmount) => {
+  if (!pairDecimalsKnown.value) return
   store.state.price = rowPrice(offer, 'buy')
   store.state.quantity = rowQuantity(offer)
   store.state.side = 0
@@ -146,17 +182,20 @@ onBeforeUnmount(() => {
               data-cy="depth-bid"
               @click="setBid(bid)"
             >
-              {{ formatNumber(bid.amount, store.state.pair.currency.decimals, 2, true) }} @
-              {{ formatNumber(rowPrice(bid, 'sell')) }}
+              <template v-if="pairDecimalsKnown">
+                {{ formatNumber(bid.amount, store.state.pair.currency.decimals, 2, true) }} @
+                {{ formatNumber(rowPrice(bid, 'sell')) }}
+              </template>
+              <template v-else>{{ UNKNOWN }}</template>
             </Button>
           </div>
         </div>
         <div class="w-3/12 overflow-hidden">
           <div class="eyebrow text-center mb-1">{{ t('components.marketDepth.mid') }}</div>
-          <div class="text-center" v-if="state.midPrice">
+          <div class="text-center" v-if="state.midPrice && pairDecimalsKnown">
             {{ formatSmartNumber(state.midPrice, { locale }) }}
           </div>
-          <div class="text-center" v-if="state.midRange">
+          <div class="text-center" v-if="state.midRange && pairDecimalsKnown">
             {{ formatSmartNumber(state.midRange, { locale }) }}
           </div>
           <div class="text-center" v-if="state.midPrice && state.midRange">
@@ -192,8 +231,11 @@ onBeforeUnmount(() => {
               data-cy="depth-offer"
               @click="setOffer(offer)"
             >
-              {{ formatNumber(offer.amount, store.state.pair.currency.decimals, 2, true) }} @
-              {{ formatNumber(rowPrice(offer, 'buy')) }}
+              <template v-if="pairDecimalsKnown">
+                {{ formatNumber(offer.amount, store.state.pair.currency.decimals, 2, true) }} @
+                {{ formatNumber(rowPrice(offer, 'buy')) }}
+              </template>
+              <template v-else>{{ UNKNOWN }}</template>
             </Button>
           </div>
         </div>

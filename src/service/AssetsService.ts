@@ -68,6 +68,8 @@ const assets = {
     assetId: 31566704,
     name: 'USD',
     code: 'USD',
+    // Circle USDC on mainnet: a 'USDC' route code must resolve here, not to testnet USDC.
+    aliases: ['USDC'],
     symbol: '$',
     decimals: 6,
     isCurrency: true,
@@ -316,6 +318,17 @@ export interface CustomAssetInput {
   isCurrency?: boolean
 }
 
+const ALGO_NATIVE_CODES = new Set(['algo', 'talgo', 'localalgo'])
+const ALGO_NATIVE_NETWORKS = new Set([
+  'mainnet-v1.0',
+  'testnet-v1.0',
+  'dockernet-v1',
+  'aramidmain-v1.0'
+])
+
+/** Whether the network's native asset (id 0) is Algo - Aramid has no catalog entry for it. */
+export const isAlgoNativeNetwork = (network: string): boolean => ALGO_NATIVE_NETWORKS.has(network)
+
 export const AssetsService = {
   customAssetsVersion,
   getCurrencies() {
@@ -329,7 +342,12 @@ export const AssetsService = {
     // Synthetic per-id slugs: the registry stores them as `asa<id>` but URLs built by
     // the assets/LP dashboards use `asa-<id>` — accept both and resolve by asset id.
     const idMatch = /^asa-?(\d+)$/i.exec(code.trim())
-    if (idMatch) return this.getAssetById(BigInt(idMatch[1]), network)
+    if (idMatch) {
+      const byId = this.getAssetById(BigInt(idMatch[1]), network)
+      // With a network: only that network's entry (getAssetById falls back to any network's
+      // entry for the id, which is a different asset there - #110).
+      return network && byId && byId.network !== network ? undefined : byId
+    }
     const assets = this.getAllAssets()
     const lowered = code.toLowerCase()
     // Registry keys and asset codes can differ ('testnetALGO' → code 'tAlgo',
@@ -344,8 +362,20 @@ export const AssetsService = {
       for (const v of Object.values(assets)) {
         if (v.code.toLowerCase() === lowered && v.network === network) return v
       }
+      for (const v of Object.values(assets)) {
+        if (v.network === network && v.aliases?.some((a) => a.toLowerCase() === lowered)) return v
+      }
+      // Never another network's entry (#110): the same code there is a different asset
+      // ('USDC' on mainnet used to resolve to testnet USDC 10458941). An Algo code of another
+      // Algo-native chain ('tAlgo' on mainnet, 'ALGO' on testnet) means asset id 0, so the
+      // requested network's own native entry is returned.
+      // Only the ALGO family of codes, and only on chains whose native asset IS Algo: 'voi'
+      // on testnet is not a way to say tAlgo, and 'ALGO' on Voi is not VOI.
+      if (!ALGO_NATIVE_CODES.has(lowered) || !ALGO_NATIVE_NETWORKS.has(network)) return undefined
+      // This network's own native entry - never another network's (none for Aramid yet).
+      return Object.values(assets).find((v) => Number(v.assetId) === 0 && v.network === network)
     }
-    // direct match first
+    // direct match first (legacy lookup without a network)
     if (code in assets) return assets[code]
     // attempt case-insensitive lookup (some entries like 'vote' / 'voi' are lowercase)
     for (const [k, v] of Object.entries(assets)) {
@@ -491,6 +521,17 @@ export const AssetsService = {
     // registered" from the pool provider).
     const asset1 = this.getAsset(asset1Code, network)
     const asset2 = this.getAsset(asset2Code, network)
+    // Both codes naming ONE asset (an alias and its code: /USDC/USD on mainnet, #110) is no
+    // pair: no sides, so no caller writes an asset-paired-with-itself pair (and no redirect).
+    if (
+      asset1 &&
+      asset2 &&
+      // Number: BigInt() throws on a malformed (non-integer) id, and this runs in a router guard.
+      Number(asset1.assetId) === Number(asset2.assetId) &&
+      asset1.network === asset2.network
+    ) {
+      return { invert: false, asset: undefined, currency: undefined }
+    }
 
     // Lower rank = stronger claim to be the quote currency. The comparison
     // MUST be antisymmetric: the router's pair-ordering guard redirects
@@ -524,14 +565,17 @@ export const AssetsService = {
       return 7
     }
 
-    const rank1 = currencyRank(asset1Code, asset1)
-    const rank2 = currencyRank(asset2Code, asset2)
+    // Ranked by the RESOLVED asset's own code: an alias ('USDC' for mainnet USD, #110) must
+    // rank like the asset it names, or the order would depend on which code a link used.
+    const key1 = asset1?.code.toLowerCase() ?? asset1Code
+    const key2 = asset2?.code.toLowerCase() ?? asset2Code
+    const rank1 = currencyRank(key1, asset1)
+    const rank2 = currencyRank(key2, asset2)
 
     // Equal ranks tie-break alphabetically so the asset/currency split is the
     // SAME regardless of argument order — call sites pass the pair in both
     // orders and must all agree on which side is the quote currency.
-    const firstIsCurrency =
-      rank1 !== rank2 ? rank1 < rank2 : asset1Code !== asset2Code && asset1Code < asset2Code
+    const firstIsCurrency = rank1 !== rank2 ? rank1 < rank2 : key1 !== key2 && key1 < key2
 
     if (firstIsCurrency) {
       // asset1 is the quote currency → swap so it ends up second.

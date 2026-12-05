@@ -102,7 +102,9 @@ Frontend consumers — all must take their bins from the package, never walk the
   `snapMin/MaxPriceToGrid` and **clamp at the first/last bin**; tick width is chosen as a
   localized **tick type** (`selectTickType`/`currentTickType`, labels under
   `components.addLiquidity.tickTypes.*` in all 10 locales) that maps to `state.precision`;
-  pool bounds from the route query pin exactly through `activeRouteRange`.
+  pool bounds from the route query pin through `activeRouteRange` - exactly in the 'single'/'wall' shapes; in
+the bin shapes they are placed on the selected width's grid bins they land on (the funded bins; a link outside
+the grid window widens it first).
   - **Reactive-loop hazard:** `setChartData` writes `state.distribution` and calls
     `setSliderAndTick` → `initPriceDecimalsState` → `setChartData`, guarded only by the
     `lastDistributionParams` equality check. Do NOT add a `watch(() => state.distribution)`
@@ -119,6 +121,13 @@ When editing, re-verify with the package's `__test__/Ticks.test.ts` and, here,
 `src/scripts/asset/__tests__/calculateDistribution*.test.ts` plus
 `src/scripts/clamm/__tests__/poolTvlDistribution*.test.ts`; spot-check extremes (price
 ~1000 and ~0.001) and that a window opened at a different mid price yields the same bins.
+
+A pinned price bound (`activeRouteRange`) and the grid snap (`snapMin/MaxPriceToGrid`) must agree: the pin is
+placed where it is applied (`applyRouteBoundsIfReady`: on the funded grid bins in the bin shapes, exact in
+'single'/'wall', exact request kept in `exactRouteRange`) and the snap never moves it. Otherwise an off-grid
+pin and the snap overwrite each other for ever - a frozen tab. `setSliderAndTick`'s no-distribution branch
+must not fight a pin either (every 'single'-shape `low`/`high` link froze) -
+`playwright/add-liquidity-offgrid-pin.spec.ts`.
 
 **Before touching price-range wiring in `AddLiquidity.vue`** (route query, the pool liquidity depth chart, or any new inbound sync), read copilot-instructions.md's "AddLiquidity.vue's route-pin state machine" and "Cross-panel sync" sections first — `pendingRouteRange`/`activeRouteRange`/`isApplyingRouteRange`/`applyRouteBoundsIfReady` are a specific, non-obvious mechanism, separate from the reactive-loop hazard above, and re-deriving it by reading the ~3400-line file is expensive. The pool liquidity depth chart (`components/LiquidityComponents/PoolsLiquidityChart.vue`, math in `scripts/clamm/poolTvlDistribution.ts`) and its store-based sync with this panel (`store.state.liquidityTickPrecision`/`liquidityPriceRange`) are documented there too.
 
@@ -309,7 +318,11 @@ recursive-update detection does not exist:
    Always go through `setPairIfChanged` (`src/scripts/state/setPairIfChanged.ts`): a
    fresh-but-identical object is a reactive change and re-fires every watcher, feeding
    cross-component cascades. Same principle for any new shared state: compare before
-   writing; no-op syncs must not touch the store.
+   writing; no-op syncs must not touch the store. A self-pair (`isSelfPair`: the same
+   asset on both sides - an alias and the code it names, USDC/USD on mainnet) is refused by
+   `setPairIfChanged` and `selectPrimaryAsset`; write both sides of a pair in ONE call (or
+   neither) and keep `assetCode`/`currencyCode` equal to the pair's sides. A route naming a
+   side not registered yet leaves the pair as it is until `useRouteParams` resolves both.
 3. **Watchers must not unconditionally write state they (transitively) watch.** Guard
    with equality checks or `isApplying*`-style flags, and prove the write converges
    (each pass must produce the same value the next pass reads).
@@ -426,8 +439,8 @@ warns. Known limit: age uses the browser clock, so a clock > 60 s ahead shows a 
 
 The trader page chart (`components/TradingComponents/AsaChart.vue`) is the **Biatec Scan** TradingView chart by
 default, or **Vestige** when chosen in Settings (`store.state.chartProvider: 'biatec' | 'vestige'`, persisted in
-`localStorage` `biatecdex.chartProvider`, read with a garbage/throw fallback to `biatec`; written only by `setChartProvider` (`resetConfiguration` replaces the
-state object, so a store watcher would be orphaned); Settings disables providers the network lacks and notes the fallback). The pure `scripts/chart/chartUrl.ts` owns the URL: `chartProvidersForNetwork` (mainnet both,
+`localStorage` `biatecdex.chartProvider`, read with a garbage/throw fallback to `biatec`; written only by `setChartProvider` (the preference changes only on a
+user's choice; `resetConfiguration` resets the state in place, then `setChain` rebuilds the clients); Settings disables providers the network lacks and notes the fallback). The pure `scripts/chart/chartUrl.ts` owns the URL: `chartProvidersForNetwork` (mainnet both,
 testnet biatec only, else none), `resolveChartProvider` (preferred, else the other, else `null` -> localized
 "unavailable" message), `buildChartUrl` (Biatec: `<scan host>/charts/?assetA&assetB&interval&theme&locale`, hosts
 overridable with `VITE_BIATEC_CHARTS_MAINNET/TESTNET`; Vestige: the old widget URL; ALGO = `0`; `null` for missing or
@@ -441,9 +454,10 @@ production, otherwise the Biatec chart shows the asset's USD price. A USD-stable
 Trading must work while AVMTradeReporter hangs / refuses / 5xx / answers empty. `api/axios-instance.ts` puts a
 deadline on every reporter request (12 s, pool list / asset-stat 30 s; not the ARC-14 token - algod only) and a per-network circuit
 breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 failures of different endpoints -> 30 s fast-fail with
-`TradeApiUnavailableError`, then one probe; any HTTP answer closes it). Fall back on ANY
+`TradeApiUnavailableError`, then one probe; any HTTP answer closes it; `peek` decides the fast-fail before the ARC-14 token is fetched, `acquire` claims the probe slot after it, `releaseProbe` frees it when the request ends without an answer). Fall back on ANY
 throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset params from algod
 (`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).
 Custom assets are stored per network (`asa<id>@<network>`); signing sites resolve a `decimalsUnknown` side via
 `scripts/asset/resolveAssetDecimals.ts` and refuse only if algod cannot tell. Explore's on-chain fallback runs `status()` 8 at a time and shows rows with unknown USD TVL when liquid.
+`getAsset(code, network)` never returns another network's entry (native asset excepted; catalog `aliases`).
 Regression: `playwright/trade-reporter-down.spec.ts`. Details: copilot-instructions.md "Trade reporter outage".

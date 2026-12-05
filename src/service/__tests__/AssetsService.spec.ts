@@ -47,6 +47,57 @@ describe('AssetsService.getAsset case-insensitive lookup', () => {
     expect(asset?.network).toBe('testnet-v1.0')
   })
 
+  // #110: a code that exists only on another network resolved to that network's entry
+  // ('USDC' on mainnet -> testnet USDC 10458941), building pairs whose ids belong to
+  // another chain ("asset pair is not registered", mis-scaled amounts).
+  it('never resolves a code to another network entry (native asset excepted)', () => {
+    expect(AssetsService.getAsset('VOTE', 'testnet-v1.0')).toBeUndefined()
+    // A native code of another chain maps to THIS chain's native asset (VOI is not ALGO).
+    const native = AssetsService.getAsset('tAlgo', 'mainnet-v1.0')
+    expect(native?.assetId).toBe(0)
+    expect(native?.network).toBe('mainnet-v1.0')
+    // ...but only the ALGO family on Algo-native chains: VOI is not ALGO, 'voi' is not tAlgo.
+    expect(AssetsService.getAsset('ALGO', 'voimain-v1.0')).toBeUndefined()
+    expect(AssetsService.getAsset('voi', 'testnet-v1.0')).toBeUndefined()
+    // no native entry for Aramid in the catalog: nothing, never another network's ALGO
+    expect(AssetsService.getAsset('ALGO', 'aramidmain-v1.0')).toBeUndefined()
+  })
+
+  it('resolves USDC on mainnet to mainnet USDC (31566704, catalog code USD)', () => {
+    const asset = AssetsService.getAsset('USDC', 'mainnet-v1.0')
+    expect(asset?.assetId).toBe(31566704)
+    expect(asset?.network).toBe('mainnet-v1.0')
+    expect(AssetsService.getAsset('usdc', 'testnet-v1.0')?.assetId).toBe(10458941)
+  })
+
+  it('an alias ranks like the asset it names (USDC is mainnet USD)', () => {
+    for (const [a, b] of [
+      ['asa971384592', 'USDC'],
+      ['USDC', 'asa971384592']
+    ]) {
+      const pair = AssetsService.selectPrimaryAsset(a!, b!, 'mainnet-v1.0')
+      expect(pair.currency?.assetId).toBe(31566704)
+    }
+  })
+
+  it('an alias and the code of the same asset make no pair (USDC/USD on mainnet)', () => {
+    for (const [a, b] of [
+      ['USDC', 'USD'],
+      ['USD', 'USDC'],
+      ['USD', 'USD']
+    ]) {
+      const pair = AssetsService.selectPrimaryAsset(a!, b!, 'mainnet-v1.0')
+      expect(pair.asset).toBeUndefined()
+      expect(pair.currency).toBeUndefined()
+      // no redirect either way (router pair-ordering guard, anti-freeze rule 1)
+      expect(pair.invert).toBe(false)
+    }
+  })
+
+  it('keeps the legacy any-network lookup when no network is given', () => {
+    expect(AssetsService.getAsset('VOTE')?.name).toBe('VoteCoin')
+  })
+
   it('resolves USDC by asset code on testnet (case-insensitive)', () => {
     const asset = AssetsService.getAsset('usdc', 'testnet-v1.0')
     expect(asset).toBeDefined()

@@ -8,7 +8,7 @@ import InputText from 'primevue/inputtext'
 import Fieldset from 'primevue/fieldset'
 import Divider from 'primevue/divider'
 import Badge from 'primevue/badge'
-import { useAppStore, resetConfiguration, setChartProvider } from '@/stores/app'
+import { useAppStore, resetConfiguration, setChartProvider, applyAlgodPreset } from '@/stores/app'
 import {
   CHART_PROVIDERS,
   chartProvidersForNetwork,
@@ -54,17 +54,10 @@ const currentNetwork = computed(() => {
   return 'custom'
 })
 
-const setMainnet = () => {
-  store.state.algodHost = 'https://mainnet-api.algonode.cloud'
-  store.state.algodPort = 443
-  store.state.algodToken = ''
-}
+// The presets switch the network with the node (see applyAlgodPreset).
+const setMainnet = () => applyAlgodPreset('mainnet')
 
-const setLocalnet = () => {
-  store.state.algodHost = 'http://localhost'
-  store.state.algodPort = 4001
-  store.state.algodToken = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
-}
+const setLocalnet = () => applyAlgodPreset('localnet')
 
 const isMainnetActive = computed(
   () =>

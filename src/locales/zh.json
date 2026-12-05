@@ -4,6 +4,7 @@
     "assetDecimalsCorrected": "刚刚从区块链加载了 {asset} 的信息。请检查价格和金额后重试。",
     "accountLoadTimeout": "区块链节点未及时响应。余额将很快重新加载。",
     "tradeReporterUnavailable": "交易历史服务暂时不可用——交易本身照常进行",
+    "pairChangedRetry": "准备订单时交易对已更改。请检查订单后重试。",
     "languages": {
       "en": "英语",
       "sk": "斯洛伐克语",

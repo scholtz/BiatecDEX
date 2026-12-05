@@ -1,5 +1,5 @@
-import { test, expect } from '@playwright/test'
-import { prepare, TESTNET } from './helpers/app'
+import { test, expect, type Page } from '@playwright/test'
+import { MAINNET, prepare, switchNetwork, TESTNET } from './helpers/app'
 
 /**
  * Regression test for the CODE_HANG freeze on the liquidity pages.
@@ -97,7 +97,7 @@ test.describe('shared tick/fee route params survive routing', () => {
 
     const url = new URL(page.url())
     expect(url.pathname.toLowerCase()).toContain(`/liquidity/${TESTNET}/talgo/usdc`)
-    expect(url.searchParams.get('tick')).toBe('wide')
+    expect(url.searchParams.get('tick'), page.url()).toBe('wide')
     expect(url.searchParams.get('lpFee')).toBe('2000000')
 
     // tick/lpFee are two-way synced with the store: a broken sync would ping-pong here.
@@ -291,5 +291,119 @@ test.describe('a decimals placeholder is corrected without a navigation loop', (
     await page.waitForTimeout(4000)
     const navCount = await page.evaluate(() => window.__navCount ?? 0)
     expect(navCount, `router performed ${navCount} history updates — loop`).toBeLessThan(10)
+  })
+})
+
+// Anti-freeze rule 5 (#110): routes the outage follow-ups touched settle.
+test.describe('#110 routes settle without a redirect loop', () => {
+  const countNavigations = async (page: Page) => {
+    await page.addInitScript(() => {
+      window.__navCount = 0
+      for (const fn of ['pushState', 'replaceState'] as const) {
+        const original = history[fn].bind(history)
+        history[fn] = ((...args: Parameters<History['pushState']>) => {
+          window.__navCount = (window.__navCount ?? 0) + 1
+          return original(...args)
+        }) as History['pushState']
+      }
+    })
+  }
+  const expectSettled = async (page: Page) => {
+    // The page's own one-off query writes (lpFee, then the default tick width once the pool
+    // stats or their timeout resolve it) can land late on a busy run; a loop never stops.
+    // Settled = 3 s without a history update, reached within 30 s, with a bounded total.
+    const count = () => page.evaluate(() => window.__navCount ?? 0)
+    const deadline = Date.now() + 30_000
+    let last = await count()
+    let quietSince = Date.now()
+    while (Date.now() - quietSince < 3000) {
+      expect(Date.now(), 'history kept changing for 30 s - redirect loop').toBeLessThan(deadline)
+      await page.waitForTimeout(500)
+      const now = await count()
+      if (now !== last) {
+        last = now
+        quietSince = Date.now()
+      }
+    }
+    expect(last, `router performed ${last} history updates`).toBeLessThan(15)
+  }
+
+  test('an alias code (USDC on mainnet) settles', async ({ page }) => {
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/asa971384592/USDC`, {
+      waitUntil: 'domcontentloaded'
+    })
+    await expectSettled(page)
+  })
+
+  test('an alias and the code of one asset (USDC/USD) settle', async ({ page }) => {
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/USDC/USD`, { waitUntil: 'domcontentloaded' })
+    await expectSettled(page)
+    // The URL is put back on the pair the page shows (two different assets).
+    const match = /\/liquidity\/mainnet-v1\.0\/([^/?]+)\/([^/?]+)/.exec(page.url())
+    expect(match, page.url()).not.toBeNull()
+    expect(`${match![1]}/${match![2]}`).not.toBe('USDC/USD')
+  })
+
+  test('a network switch from a pool page settles', async ({ page }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/vote/ALGO/3136517663/add`, {
+      waitUntil: 'domcontentloaded'
+    })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    // The new network's pair page, with two different assets (the stale pool route's
+    // ALGO/ALGO resolved on testnet made tAlgo/tAlgo).
+    const match = /\/liquidity\/testnet-v1\.0\/([^/?]+)\/([^/?]+)/.exec(page.url())
+    expect(match, page.url()).not.toBeNull()
+    expect(match![1]!.toLowerCase()).not.toBe(match![2]!.toLowerCase())
+  })
+
+  test('a network switch from a pool swap page lands on the trading screen', async ({ page }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/swap/${MAINNET}/3136517663`, { waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    expect(page.url()).toContain(`/trade/${TESTNET}/`)
+  })
+
+  test('a switch from a pair whose codes do not exist on the target network settles', async ({
+    page
+  }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/vote/ALGO`, { waitUntil: 'domcontentloaded' })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    expect(page.url()).not.toContain('/vote/')
+  })
+
+  test('a network switch from a pair page drops the price range', async ({ page }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/vote/ALGO?tick=wide&low=0.001&high=0.002`, {
+      waitUntil: 'domcontentloaded'
+    })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    const url = new URL(page.url())
+    expect(url.pathname).toContain(`/liquidity/${TESTNET}/`)
+    // The range is the previous pair's, of the previous chain: a later fee or shape write
+    // would otherwise pin it on the new pair.
+    expect(url.searchParams.get('low'), page.url()).toBeNull()
+    expect(url.searchParams.get('high'), page.url()).toBeNull()
   })
 })

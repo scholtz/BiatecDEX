@@ -36,7 +36,9 @@ const state = reactive({
   isLoadingMore: false,
   trades: [] as Trade[],
   hasMore: false,
-  error: null as string | null
+  error: null as string | null,
+  // The reporter is down (#108): translated in the template, so a language switch updates it.
+  reporterUnavailable: false
 })
 
 const assetCode = computed(() => store.state.assetCode)
@@ -312,6 +314,7 @@ const loadTrades = async () => {
   state.isLoading = true
   state.isLoadingMore = false
   state.error = null
+  state.reporterUnavailable = false
 
   try {
     const page = await fetchTradePage(assetId, currencyId, 0, tradePageSize(measureCapacity()))
@@ -327,13 +330,9 @@ const loadTrades = async () => {
     if (requestToken !== lastRequestToken) {
       return
     }
-    // Reporter down (#108): a localized fragment, not the raw transport error.
-    state.error =
-      error instanceof TradeApiUnavailableError || isTradeApiOutage(error)
-        ? t('common.tradeReporterUnavailable')
-        : error instanceof Error
-          ? error.message
-          : String(error)
+    // Reporter down (#108): a localized fragment (in the template), not the raw error.
+    state.reporterUnavailable = error instanceof TradeApiUnavailableError || isTradeApiOutage(error)
+    state.error = error instanceof Error ? error.message : String(error)
     state.trades = []
     state.hasMore = false
   } finally {
@@ -629,7 +628,9 @@ const handleRefresh = () => {
         >
           {{
             t('components.tradesList.error', {
-              message: state.error
+              message: state.reporterUnavailable
+                ? t('common.tradeReporterUnavailable')
+                : state.error
             })
           }}
         </div>

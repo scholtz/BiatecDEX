@@ -136,3 +136,92 @@ describe('axiosInstance (trade reporter client)', () => {
     }
   })
 })
+
+describe('axiosInstance probe ownership and slow paths (#110)', () => {
+  it('a reporter under a path prefix still gets the slow-endpoint deadline', async () => {
+    const adapter = vi.fn(ok)
+    await axiosInstance({ url: `${freshBase()}/reporter/api/trade`, adapter })
+    expect(adapter.mock.calls[0]![0].timeout).toBe(TRADE_API_SLOW_TIMEOUT_MS)
+  })
+
+  it('a cancelled request that is not the probe does not free the probe slot', async () => {
+    const base = freshBase()
+    const release = vi.spyOn(tradeApiBreaker, 'releaseProbe')
+    const cancelled = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(new AxiosError('canceled', 'ERR_CANCELED', config))
+    )
+    await expect(axiosInstance({ url: `${base}/api/asset`, adapter: cancelled })).rejects.toThrow()
+    expect(release).not.toHaveBeenCalled()
+    release.mockRestore()
+  })
+
+  // Review (#110): the token (algod, no deadline) is awaited BEFORE the breaker is asked -
+  // a half-open probe slot claimed first was held for the whole token wait.
+  it('does not touch the breaker while the auth token is still pending', async () => {
+    let resolveToken: (token: string) => void = () => undefined
+    getAuthToken.mockReturnValueOnce(new Promise<string>((resolve) => (resolveToken = resolve)))
+    const acquire = vi.spyOn(tradeApiBreaker, 'acquire')
+    const adapter = vi.fn(ok)
+    const request = axiosInstance({ url: `${freshBase()}/api/asset`, adapter })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(acquire).not.toHaveBeenCalled()
+    resolveToken('SigTx token')
+    await request
+    expect(acquire).toHaveBeenCalledTimes(1)
+    acquire.mockRestore()
+  })
+
+  // Review (#110): an open breaker fails fast BEFORE the token (an algod round trip with no
+  // deadline) - only the probe claim waits for it.
+  it('fails fast on an open breaker without waiting for the auth token', async () => {
+    const base = freshBase()
+    const failing = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
+    )
+    await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
+    await expect(
+      axiosInstance({ url: `${base}/api/asset-stat`, adapter: failing })
+    ).rejects.toThrow()
+    getAuthToken.mockReset()
+    getAuthToken.mockReturnValue(new Promise<string>(() => undefined))
+    await expect(
+      axiosInstance({ url: `${base}/api/asset`, adapter: vi.fn(ok) })
+    ).rejects.toBeInstanceOf(TradeApiUnavailableError)
+    expect(getAuthToken).not.toHaveBeenCalled()
+  })
+
+  // Review (#110): a probe rejected with a non-Axios error (transformRequest throwing) held
+  // the half-open slot for 50 s - every other reporter call failed fast meanwhile.
+  it('frees the probe slot when the probe fails with a non-Axios error', async () => {
+    vi.useFakeTimers()
+    try {
+      const base = freshBase()
+      const down = vi.fn((config: InternalAxiosRequestConfig) =>
+        Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
+      )
+      await expect(axiosInstance({ url: `${base}/api/pool`, adapter: down })).rejects.toThrow()
+      await expect(
+        axiosInstance({ url: `${base}/api/asset-stat`, adapter: down })
+      ).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(31_000)
+      const adapter = vi.fn(ok)
+      await expect(
+        axiosInstance({
+          url: `${base}/api/asset`,
+          adapter,
+          transformRequest: [
+            () => {
+              throw new TypeError('cannot serialize')
+            }
+          ]
+        })
+      ).rejects.toBeInstanceOf(TypeError)
+      // The slot is free again: the next request is sent (as the new probe).
+      const next = vi.fn(ok)
+      await axiosInstance({ url: `${base}/api/pool`, adapter: next })
+      expect(next).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { effectScope, type EffectScope } from 'vue'
-import { usePoolPairs } from '@/composables/usePoolPairs'
+import {
+  usePoolPairs,
+  UNKNOWN_ASSET_MAX_ATTEMPTS,
+  UNKNOWN_ASSET_RETRY_MS
+} from '@/composables/usePoolPairs'
 import { useAppStore } from '@/stores/app'
 import * as tradeApi from '@/service/tradeApi'
 import * as clammPkg from 'biatec-concentrated-liquidity-amm'
@@ -240,5 +244,54 @@ describe('usePoolPairs', () => {
     expect(result.hasPair(70, 80)).toBe(true)
     expect(result.hasPair(10, 20)).toBe(false)
     scope.stop()
+  })
+})
+
+describe('usePoolPairs unknown-asset retry (#110)', () => {
+  it('retries an asset algod could not describe, a bounded number of times', async () => {
+    vi.useFakeTimers()
+    try {
+      const network = freshNetwork()
+      mockStoreFor(network)
+      vi.mocked(tradeApi.isTradeApiConfigured).mockReturnValue(false)
+      vi.mocked(clammPkg.getPools).mockResolvedValue([fullConfig(9, 0, 987654333)])
+      vi.mocked(fetchAlgodAssetParamsCached).mockResolvedValue(new Map())
+      const scope = effectScope()
+      scope.run(() => usePoolPairs())
+      await vi.advanceTimersByTimeAsync(10)
+      expect(vi.mocked(fetchAlgodAssetParamsCached)).toHaveBeenCalledTimes(1)
+      // algod answers on the second try: registered, and no further retries
+      vi.mocked(fetchAlgodAssetParamsCached).mockResolvedValue(
+        new Map([[987654333, { name: 'Late', unitName: 'LATE', decimals: 2 }]])
+      )
+      await vi.advanceTimersByTimeAsync(UNKNOWN_ASSET_RETRY_MS)
+      expect(vi.mocked(fetchAlgodAssetParamsCached)).toHaveBeenCalledTimes(2)
+      expect(AssetsService.getAssetById(987654333, network)?.decimals).toBe(2)
+      await vi.advanceTimersByTimeAsync(UNKNOWN_ASSET_RETRY_MS * 5)
+      expect(vi.mocked(fetchAlgodAssetParamsCached)).toHaveBeenCalledTimes(2)
+      scope.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('gives up after the maximum number of attempts', async () => {
+    vi.useFakeTimers()
+    try {
+      const network = freshNetwork()
+      mockStoreFor(network)
+      vi.mocked(tradeApi.isTradeApiConfigured).mockReturnValue(false)
+      vi.mocked(clammPkg.getPools).mockResolvedValue([fullConfig(10, 0, 987654334)])
+      vi.mocked(fetchAlgodAssetParamsCached).mockResolvedValue(new Map())
+      const scope = effectScope()
+      scope.run(() => usePoolPairs())
+      await vi.advanceTimersByTimeAsync(UNKNOWN_ASSET_RETRY_MS * 10)
+      expect(vi.mocked(fetchAlgodAssetParamsCached)).toHaveBeenCalledTimes(
+        UNKNOWN_ASSET_MAX_ATTEMPTS
+      )
+      scope.stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

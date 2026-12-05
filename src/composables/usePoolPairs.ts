@@ -88,6 +88,14 @@ const mapPoolToPairPool = (p: {
   }
 }
 
+// Ids algod could not describe are tried again (#110) - otherwise their pairs stayed out of
+// every selector until a reload. A few times, after the lookup's own 30 s back-off.
+export const UNKNOWN_ASSET_RETRY_MS = 31_000
+export const UNKNOWN_ASSET_MAX_ATTEMPTS = 4
+// One retry chain per network: a newer run (re-load, invalidate) takes the network's token,
+// and an older chain stops at its next step - also when the runs overlap.
+const unknownAssetChain = new Map<string, number>()
+
 /**
  * On-chain fallback only (#108): the reporter's asset catalog is what normally names the
  * pooled assets, so while it is down a pair whose asset this browser has never seen
@@ -97,9 +105,16 @@ const mapPoolToPairPool = (p: {
  */
 const registerUnknownPoolAssets = async (
   network: string,
-  algod: NonNullable<ReturnType<typeof getAlgodClient>>,
-  pools: PairPool[]
+  // Resolved on every attempt: a node changed meanwhile (Settings) is used by the retries.
+  getAlgod: () => ReturnType<typeof getAlgodClient> | null,
+  pools: PairPool[],
+  attempt = 1,
+  chain = 0
 ): Promise<void> => {
+  const token = attempt === 1 ? (unknownAssetChain.get(network) ?? 0) + 1 : chain
+  if (attempt === 1) unknownAssetChain.set(network, token)
+  const superseded = () => unknownAssetChain.get(network) !== token
+  if (superseded()) return
   const unknown = Array.from(new Set(pools.flatMap((p) => [p.assetA, p.assetB]))).filter((id) => {
     if (id === 0) return false
     // getAssetById falls back to another network's entry for the same id: only an
@@ -108,7 +123,9 @@ const registerUnknownPoolAssets = async (
     return !(hasKnownDecimals(known) && known?.network === network)
   })
   if (unknown.length === 0) return
+  const algod = getAlgod()
   try {
+    if (!algod) throw new Error('no algod client for the network (node settings)')
     // Background: a screen blocking on its own lookups goes first.
     const params = await fetchAlgodAssetParamsCached(network, algod, unknown, {
       background: true
@@ -122,6 +139,13 @@ const registerUnknownPoolAssets = async (
     if (inputs.length > 0) AssetsService.ensureCustomAssets(inputs)
   } catch (error) {
     console.error('usePoolPairs: algod asset metadata lookup failed', network, error)
+  }
+  // Whatever is still unknown is retried later (the next step filters what got registered).
+  if (attempt < UNKNOWN_ASSET_MAX_ATTEMPTS && !superseded()) {
+    setTimeout(
+      () => void registerUnknownPoolAssets(network, getAlgod, pools, attempt + 1, token),
+      UNKNOWN_ASSET_RETRY_MS
+    )
   }
 }
 
@@ -206,7 +230,6 @@ const loadNetwork = (
             tvlUsd: 0
           }))
           onChainSucceeded = true
-          void registerUnknownPoolAssets(network, algod, pairPools)
         }
       } catch (error) {
         console.error('usePoolPairs: on-chain pool fallback failed', network, error)
@@ -219,6 +242,12 @@ const loadNetwork = (
     // already started and even finished by now — discard this stale result
     // entirely rather than let it clobber the fresher one.
     if (state.generation !== generation) return
+    // A reload that got the pools from the reporter makes an older retry chain pointless; a
+    // run that got no pool list at all leaves it running (supersede only with a result).
+    if (!reporterFailed) unknownAssetChain.set(network, (unknownAssetChain.get(network) ?? 0) + 1)
+    // Only the current run registers (and retries): a superseded run's older pool list
+    // must not take over the retry chain of the newer one.
+    if (onChainSucceeded) void registerUnknownPoolAssets(network, getAlgod, pairPools)
     state.graph = buildPairGraph(pairPools)
     // Neither source could be consulted successfully (reporter unconfigured/
     // threw/empty AND the on-chain fallback threw or had nothing to fetch
@@ -287,7 +316,16 @@ export function usePoolPairs(): UsePoolPairsResult {
     const poolProviderAppIdForNetwork = store.state.clientPP?.appId ?? null
     void loadNetwork(
       network,
-      () => algodForNetwork,
+      // The current node of this network while it is still the active one (a Settings change
+      // reaches the retries), else the one captured with it.
+      () => {
+        if (store.state.env !== network) return algodForNetwork
+        try {
+          return algodForEnv(store.state)
+        } catch {
+          return algodForNetwork
+        }
+      },
       () => poolProviderAppIdForNetwork,
       force
     )

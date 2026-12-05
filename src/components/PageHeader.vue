@@ -1,13 +1,21 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { nextTick, onMounted, ref, watch } from 'vue'
 import { useAppStore } from '../stores/app'
 import Menubar from 'primevue/menubar'
 import Menu from 'primevue/menu'
 import Badge from 'primevue/badge'
 import Logo from '../assets/projects/dex.svg?raw'
+import { isSelfPair, setPairIfChanged } from '@/scripts/state/setPairIfChanged'
+import { routeWritesSettled } from '@/scripts/state/routeQueryWriter'
 import { AssetsService } from '../service/AssetsService'
 import type { MenuItem } from 'primevue/menuitem'
-import { useRoute, useRouter } from 'vue-router'
+import {
+  isNavigationFailure,
+  NavigationFailureType,
+  useRoute,
+  useRouter,
+  type LocationQuery
+} from 'vue-router'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useToast } from 'primevue/usetoast'
 import { useI18n } from 'vue-i18n'
@@ -17,6 +25,12 @@ import { useLocalizedRoute } from '@/composables/useLocalizedRoute'
 const { isDark, toggleTheme } = useTheme()
 const router = useRouter()
 const route = useRoute()
+// A network switch keeps the page settings in the query (?tick=, &lpFee=, ...) but not a
+// price range: low/high are the previous pair's, of the previous chain.
+const withoutRange = (query: LocationQuery): LocationQuery => {
+  const { low: _low, high: _high, ...rest } = query
+  return rest
+}
 const store = useAppStore()
 const { authStore, logout } = useAVMAuthentication()
 
@@ -58,19 +72,30 @@ watch(
     makeMenu()
   }
 )
+// The pair AND its codes written ONCE from both route codes (anti-freeze rules 2 and 8:
+// through setPairIfChanged, never an in-place swap; never a mixed new-asset/old-currency
+// pair, and never codes that disagree with the pair). A side not registered yet is left to
+// useRouteParams, which registers it and writes the pair then.
+const syncPairFromRoute = () => {
+  // A route of another network than the active one: its pair is applied by useRouteParams
+  // AFTER it switched the network (setChain) - written now, the store would hold another
+  // chain's pair, which every pair watcher would load with this network's clients.
+  if (route.params.network && route.params.network !== store.state.env) return
+  const network = (route.params.network as string) || store.state.env
+  const asset = AssetsService.getAsset(route.params.assetCode as string, network)
+  const currency = AssetsService.getAsset(route.params.currencyCode as string, network)
+  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes.
+  if (!asset || !currency || isSelfPair(asset, currency)) return
+  store.state.assetCode = asset.code
+  store.state.assetName = asset.name
+  store.state.currencyCode = currency.code
+  store.state.currencyName = currency.name
+  if (currency.symbol) store.state.currencySymbol = currency.symbol
+  setPairIfChanged(store.state, { ...store.state.pair, asset, currency })
+}
 const setAssetFromRoute = () => {
   console.log('setAssetFromRoute', route.params.assetCode)
-  if (route.params.assetCode) {
-    // Prefer the route's own :network param (present on trade/liquidity routes) over
-    // store.state.env, which may not have been switched to the routed network yet.
-    const network = (route.params.network as string) || store.state.env
-    const asset = AssetsService.getAsset(route.params.assetCode as string, network)
-    if (asset) {
-      store.state.assetCode = asset.code
-      store.state.assetName = asset.name
-      store.state.pair.asset = asset
-    }
-  }
+  if (route.params.assetCode) syncPairFromRoute()
   console.log('store.state.pair', store.state.pair)
   makeMenu()
 }
@@ -81,18 +106,7 @@ watch(
   }
 )
 const setCurrencyFromRoute = () => {
-  if (route.params.currencyCode) {
-    const network = (route.params.network as string) || store.state.env
-    const currency = AssetsService.getAsset(route.params.currencyCode as string, network)
-    if (currency) {
-      store.state.currencyCode = currency.code
-      store.state.currencyName = currency.name
-      if (currency.symbol) {
-        store.state.currencySymbol = currency.symbol
-      }
-      store.state.pair.currency = currency
-    }
-  }
+  if (route.params.currencyCode) syncPairFromRoute()
   makeMenu()
 }
 watch(
@@ -210,18 +224,93 @@ const makeMenu = () => {
             icon: isActive ? 'pi pi-check' : 'pi pi-cog',
             class: isActive ? 'active-network-item' : undefined,
             command: async () => {
-              if (store.state.env !== chain) {
+              const switched = store.state.env !== chain
+              const previousEnv = store.state.env
+              // The node in use before the switch: a refused switch goes back to it, not to
+              // the previous network's default node (a custom algod from Settings stays).
+              const previousNode = {
+                host: store.state.algodHost,
+                port: store.state.algodPort,
+                token: store.state.algodToken
+              }
+              if (switched) {
                 store.setChain(chain)
               }
+              // The codes setChain picked for the new network (the old network's codes name
+              // other or no assets there), read before the old page's watchers run.
+              const env = store.state.env
+              const assetCode = store.state.assetCode
+              const currencyCode = store.state.currencyCode
+              if (switched) {
+                // Let the watchers setChain triggers flush first: a route-query write among
+                // them (the liquidity page's LP fee) navigates on the OLD page, and a later
+                // navigation cancels an earlier one - it cancelled this switch, and the
+                // route watcher then switched the app back to the old network.
+                await nextTick()
+              }
               if (route.name && route.params) {
-                router.replace({
-                  name: route.name as string,
-                  params: { ...route.params, network: store.state.env }
-                })
+                // The network already active and the page of it: the page stays exactly as it is
+                // (the store codes can lag behind the route while useRouteParams still
+                // resolves an asa<id> code, so writing them back would jump to the previous
+                // pair). A page of ANOTHER network (a refused / cancelled navigation, history)
+                // is put back on the active one - the pages skip a route of another network.
+                if (!switched && (!route.params.network || route.params.network === env)) return
+                // A pool page names an app of the previous chain: go to the new network's pair
+                // page of the same kind instead (the pool id is another app, or none, there) -
+                // the trading screen from a pool swap, the liquidity page otherwise.
+                // The page settings in the query (?tick=, &lpFee=, ...) travel along - read once
+                // the query writer's pending writes landed, or this replace would cancel one
+                // and carry the older query. A price range (low/high) does not: it is the
+                // previous pair's, of the previous chain.
+                await routeWritesSettled()
+                const query = withoutRange(route.query)
+                const target = route.params.ammAppId
+                  ? {
+                      name:
+                        route.name === 'pool-swap' ? 'tradeWithAssets' : 'liquidity-with-assets',
+                      params: { lang: route.params.lang, network: env, assetCode, currencyCode },
+                      query
+                    }
+                  : {
+                      name: route.name as string,
+                      params: {
+                        ...route.params,
+                        network: env,
+                        ...(route.params.assetCode ? { assetCode } : {}),
+                        ...(route.params.currencyCode ? { currencyCode } : {})
+                      },
+                      query
+                    }
+                // A later navigation of the old page (a query write landing after the wait
+                // above) cancels this one: one more try once it landed.
+                let failure = await router.replace(target)
+                if (isNavigationFailure(failure, NavigationFailureType.cancelled)) {
+                  await routeWritesSettled()
+                  if (route.params.network !== store.state.env) {
+                    failure = await router.replace({ ...target, query: withoutRange(route.query) })
+                  }
+                }
+                // Still on the old network's page (a guard refused the new one, or it was
+                // cancelled again): the app follows the page that stays - otherwise the
+                // store's network and the route's disagree for good, and the pages that skip a
+                // route of another network never load again.
+                const routeNetwork = route.params.network as string | undefined
+                if (failure && routeNetwork && routeNetwork !== store.state.env) {
+                  // The node goes back only to the network it belonged to (a switch made here,
+                  // refused): any other network - a drifted route's - gets its own defaults,
+                  // never another chain's algod.
+                  store.setChain(
+                    routeNetwork as Parameters<typeof store.setChain>[0],
+                    switched && routeNetwork === previousEnv ? previousNode : undefined
+                  )
+                }
               } else {
-                router.push(
-                  `/${store.state.env}/${store.state.assetCode}/${store.state.currencyCode}`
-                )
+                // By name: every route starts with /:lang, so a bare /<network>/<a>/<c> path
+                // matched no page.
+                router.push({
+                  name: 'tradeWithAssets',
+                  params: { lang: getCurrentLocale(), network: env, assetCode, currencyCode }
+                })
               }
             }
           }

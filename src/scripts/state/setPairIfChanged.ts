@@ -41,10 +41,23 @@ export const isSamePair = (current: StorePair | undefined | null, next: StorePai
   !!current && sameAsset(current.asset, next.asset) && sameAsset(current.currency, next.currency)
 
 /**
+ * The same on-chain asset on both sides (an alias and the code it names: USDC/USD on
+ * mainnet, #110) - no pair at all.
+ */
+export const isSelfPair = (asset?: IAsset, currency?: IAsset): boolean =>
+  !!asset &&
+  !!currency &&
+  // Number, like the rest of this file: BigInt() throws on a malformed (non-integer) id.
+  Number(asset.assetId) === Number(currency.assetId) &&
+  asset.network === currency.network
+
+/**
  * Writes `next` into `state.pair` only when it differs semantically.
- * Returns true when the store was updated.
+ * Returns true when the store was updated. A self-pair (one asset on both sides) is never
+ * written: every pool, depth and deposit path would run for an asset against itself.
  */
 export const setPairIfChanged = (state: { pair: StorePair }, next: StorePair): boolean => {
+  if (isSelfPair(next.asset, next.currency)) return false
   if (isSamePair(state.pair, next)) {
     return false
   }

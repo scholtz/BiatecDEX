@@ -1,17 +1,24 @@
 import { ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAppStore } from '@/stores/app'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { fetchAlgodAssetParams, type AlgodAssetParams } from '@/scripts/algo/algodAssetParams'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import type { IAsset } from '@/interface/IAsset'
-import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
+import { isSelfPair, setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
 import { withTimeout } from '@/scripts/common/withTimeout'
+import { routeWritesSettled } from '@/scripts/state/routeQueryWriter'
+import { routerRedirectBreaker } from '@/router/redirectCircuitBreaker'
+
+// Background placeholder lookups in flight (one per asset, however often the route changes;
+// each lookup is bounded by fetchAlgodAssetParams' own deadline).
+const placeholderLookups = new Set<string>()
 
 export function useRouteParams() {
   const store = useAppStore()
   const route = useRoute()
+  const router = useRouter()
 
   // Latched true once the first setRoutesVars run (network switch + asset
   // resolution, including any async algod lookup for unknown asa-<id> slugs) has
@@ -69,11 +76,47 @@ export function useRouteParams() {
       if (idMatch && asset && asset.network !== network) asset = undefined
       if (asset && hasKnownDecimals(asset)) return asset
 
-      // An asa-<id> slug for an asset not (yet) registered on this device, or a
-      // placeholder registered without decimals (trade reporter down, #108): fetch its
-      // params from the routed network's algod and register them, so bookmarked and
-      // shared liquidity URLs work on a fresh browser and amounts are never scaled
-      // with a guessed 0 decimals.
+      // A placeholder registered without decimals (#108) resolves the route at once - the
+      // order and deposit forms refuse it until its decimals are known - and is corrected in
+      // the background (uncached: an interactive navigation retries algod every time); the
+      // registry watcher below then pushes the corrected entry into the pair (#110:
+      // navigations used to wait up to 8 s here).
+      if (asset && asset.network === network) {
+        const placeholderId = Number(asset.assetId)
+        const lookupKey = `${network}:${placeholderId}`
+        if (placeholderLookups.has(lookupKey)) return asset
+        placeholderLookups.add(lookupKey)
+        // Inside the chain: building the client can throw (bad node settings), which must
+        // not reject findAsset - the placeholder still resolves the route.
+        // The client is built in a later microtask: if the network changed by then, that
+        // client is another chain's - its answer for this id is an unrelated asset.
+        void Promise.resolve()
+          .then(() =>
+            store.state.env === network
+              ? fetchAlgodAssetParams(algodForEnv(store.state), [placeholderId])
+              : new Map<number, AlgodAssetParams>()
+          )
+          .then((found) => {
+            const params = found.get(placeholderId)
+            if (params) {
+              AssetsService.ensureCustomAsset({
+                assetId: placeholderId,
+                network,
+                name: params.name,
+                unitName: params.unitName,
+                decimals: params.decimals
+              })
+            }
+          })
+          .catch((e) => console.error(`Asset ${placeholderId} params lookup failed`, e))
+          .finally(() => placeholderLookups.delete(lookupKey))
+        return asset
+      }
+
+      // An asa-<id> slug for an asset not (yet) registered on this device: fetch its params
+      // from the routed network's algod and register them, so bookmarked and shared
+      // liquidity URLs work on a fresh browser and amounts are never scaled with a guessed
+      // 0 decimals.
       const lookupId = asset ? Number(asset.assetId) : idMatch ? Number(idMatch[1]) : null
       if (lookupId !== null) {
         let params: AlgodAssetParams | undefined
@@ -99,8 +142,11 @@ export function useRouteParams() {
       }
 
       const allAssets = AssetsService.getAssets()
+      // Entries of the routed network only (#110): another network's entry with a matching
+      // name is a different asset - even id 0 (VOI is not ALGO). Native-code aliases between
+      // Algo chains are getAsset's job (above).
       const preferNetwork = (predicate: (a: IAsset) => boolean): IAsset | undefined =>
-        allAssets.find((a) => a.network === network && predicate(a)) ?? allAssets.find(predicate)
+        allAssets.find((a) => a.network === network && predicate(a))
 
       // Try to find by name (lowercased)
       asset = preferNetwork((a) => a.name.toLowerCase() === code.toLowerCase())
@@ -187,6 +233,68 @@ export function useRouteParams() {
     // above was in flight) has already taken over - applying this stale result now would
     // silently revert the store to the wrong pair.
     if (runToken !== latestRunToken) return
+    // An alias and the code it names (USDC/USD) are one asset - no pair: the store keeps its
+    // pair and codes (setPairIfChanged refuses a self-pair too), and the URL is put back on
+    // that pair so it never names something else than the page shows. One replace to codes
+    // that are never a self-pair: it cannot come back here (anti-freeze rule 1).
+    if (isSelfPair(assetResolved ?? undefined, currencyResolved ?? undefined)) {
+      const { assetCode, currencyCode } = store.state
+      // Codes of this network only: during a switch they may still name the previous one's.
+      const codesOfNetwork =
+        AssetsService.getAsset(assetCode, network)?.network === network &&
+        AssetsService.getAsset(currencyCode, network)?.network === network
+      if (
+        codesOfNetwork &&
+        router &&
+        route.name &&
+        assetCode &&
+        currencyCode &&
+        assetCode !== currencyCode &&
+        // Anti-freeze rule 1: the last line of defense for an automatic redirect.
+        routerRedirectBreaker.allowRedirect('self-pair-correction')
+      ) {
+        // The path changes (no query-only write): pending query writes of the shared writer
+        // land first, and the query is copied as it is then - never an older snapshot.
+        await routeWritesSettled()
+        if (runToken !== latestRunToken) return
+        // A pool link (add-liquidity) names a pool of no pair the store holds: the pair page
+        // instead, without the pool id. Neither kind keeps low/high.
+        const poolLink = route.params.ammAppId !== undefined
+        const { ammAppId: _pool, ...params } = route.params
+        const { low: _low, high: _high, ...query } = route.query
+        void router.replace(
+          poolLink
+            ? {
+                name: 'liquidity-with-assets',
+                params: { ...params, assetCode, currencyCode },
+                query
+              }
+            : {
+                name: route.name,
+                params: { ...route.params, assetCode, currencyCode },
+                // A price range belongs to the pair the link named, not to the corrected one.
+                query
+              }
+        )
+      } else {
+        // Not correctable now (no router, codes of another network, breaker tripped): the page
+        // shows the store's pair while the URL names the self-pair - say so.
+        console.warn('route names one asset on both sides, URL left as it is', route.fullPath)
+      }
+      return
+    }
+    // One side resolved and equal to the code kept on the other side (the other route side
+    // not resolvable yet): writing it would make the codes name one asset twice while the
+    // pair says another - leave both as they are.
+    if (
+      (assetResolved === null) !== (currencyResolved === null) &&
+      isSelfPair(
+        assetResolved ?? AssetsService.getAsset(store.state.assetCode, network),
+        currencyResolved ?? AssetsService.getAsset(store.state.currencyCode, network)
+      )
+    ) {
+      return
+    }
 
     if (assetResolved) {
       store.state.assetCode = assetResolved.code
@@ -249,17 +357,32 @@ export function useRouteParams() {
       const needsUpdate = (a?: IAsset) =>
         !!a && (a.decimalsUnknown === true || (Number(a.assetId) !== 0 && a.network !== env))
       if (!needsUpdate(current?.asset) && !needsUpdate(current?.currency)) return
+      // Only a corrected pair of THIS network is written: during a network switch the codes
+      // still name the previous network's assets (setRoutesVars sets them next).
+      const correct = (a?: IAsset) =>
+        !!a && a.decimalsUnknown !== true && (Number(a.assetId) === 0 || a.network === env)
       const pair = AssetsService.selectPrimaryAsset(
         store.state.assetCode,
         store.state.currencyCode,
         store.state.env
       )
-      // Only a corrected pair of THIS network is written: during a network switch the
-      // codes still name the previous network's assets (setRoutesVars sets them next).
-      const correct = (a?: IAsset) =>
-        !!a && a.decimalsUnknown !== true && (Number(a.assetId) === 0 || a.network === env)
       if (pair && correct(pair.asset) && correct(pair.currency)) {
         setPairIfChanged(store.state, pair as StorePair)
+        return
+      }
+      // One side corrected while the other is still a placeholder: that side is written at
+      // once (by its own id - a placeholder of THIS network only; another network's entry is
+      // left to the codes above, the same id there being an unrelated asset).
+      if (!current?.asset || !current.currency) return
+      const corrected = (side: IAsset): IAsset => {
+        if (side.decimalsUnknown !== true || side.network !== env) return side
+        const entry = AssetsService.getAssetById(Number(side.assetId), env)
+        return entry && correct(entry) ? entry : side
+      }
+      const asset = corrected(current.asset)
+      const currency = corrected(current.currency)
+      if (asset !== current.asset || currency !== current.currency) {
+        setPairIfChanged(store.state, { ...current, asset, currency })
       }
     }
   )

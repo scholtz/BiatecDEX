@@ -4,6 +4,7 @@
     "assetDecimalsCorrected": "A(z) {asset} adatai most töltődtek be a blokkláncról. Kérjük, ellenőrizze az árat és az összegeket, majd próbálja újra.",
     "accountLoadTimeout": "A blokklánc-csomópont nem válaszolt időben. Az egyenlegek hamarosan újra betöltődnek.",
     "tradeReporterUnavailable": "a kereskedési előzmények szolgáltatás átmenetileg nem érhető el - maga a kereskedés a megszokott módon működik",
+    "pairChangedRetry": "A kereskedési pár megváltozott a megbízás előkészítése közben. Kérjük, ellenőrizze a megbízást, és próbálja újra.",
     "languages": {
       "en": "Angol",
       "sk": "Szlovák",

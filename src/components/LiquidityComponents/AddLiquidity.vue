@@ -52,14 +52,17 @@ import {
   precisionForTickType,
   tickTypeForPrecision,
   suggestTickTypeForRange,
+  tickGridBoundaries,
   type TickType,
   type FullConfig
 } from 'biatec-concentrated-liquidity-amm'
+import { poolLinkShape } from '@/scripts/clamm/poolLinkShape'
+import { MAX_DISTRIBUTION_BOUNDARIES } from '@/scripts/asset/calculateDistribution'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import algosdk from 'algosdk'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { useAnimationFrameCoalescedRef } from '@/composables/useAnimationFrameCoalescedRef'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
@@ -80,7 +83,7 @@ import {
 import { updateRouteQuery as writeRouteQuery } from '@/scripts/state/routeQueryWriter'
 import type { IAsset } from '@/interface/IAsset'
 import type { RawAssetHolding } from '@/types/algorand'
-import { setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
+import { isSelfPair, setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { resolvePrecisionChoice } from '@/scripts/state/resolvePrecisionChoice'
 import { buildPairKey } from '@/scripts/state/buildPairKey'
 import AddLiquidityConfirm, {
@@ -175,6 +178,9 @@ const state = reactive({
   // True once the signed-in account's balances have been read (until then balanceAsset/balanceCurrency
   // are placeholders and must not act as a maximum).
   balancesLoaded: false,
+  // Per side: a side with unknown decimals (#108 placeholder) has no known balance (#110).
+  balanceAssetKnown: false,
+  balanceCurrencyKnown: false,
   prices: [0, 1],
   tickLow: 1,
   priceDecimalsLow: 3,
@@ -254,11 +260,17 @@ const isSingleShape = computed(() => state.shape === 'single')
 // (deposit amounts round through BigNumber/decimals conversions, so exact === would
 // occasionally leave a technically-at-max button enabled).
 const DEPOSIT_AMOUNT_EPSILON = 1e-9
+// A loaded side with unknown decimals (#108 placeholder) has no real balance - its 0 is no
+// maximum, so Max stays off there instead of wiping a typed amount (#110).
 const isAssetAtMax = computed(
-  () => Math.abs(state.depositAssetAmount - state.balanceAsset) < DEPOSIT_AMOUNT_EPSILON
+  () =>
+    (state.balancesLoaded && !state.balanceAssetKnown) ||
+    Math.abs(state.depositAssetAmount - state.balanceAsset) < DEPOSIT_AMOUNT_EPSILON
 )
 const isCurrencyAtMax = computed(
-  () => Math.abs(state.depositCurrencyAmount - state.balanceCurrency) < DEPOSIT_AMOUNT_EPSILON
+  () =>
+    (state.balancesLoaded && !state.balanceCurrencyKnown) ||
+    Math.abs(state.depositCurrencyAmount - state.balanceCurrency) < DEPOSIT_AMOUNT_EPSILON
 )
 
 const allowedLpFeeTiers = LP_FEE_TIERS
@@ -283,6 +295,10 @@ let isSyncingSingleSlider = false
 let pendingRouteRange: { low?: number; high?: number } | null = null
 let isApplyingRouteRange = false
 let activeRouteRange: { low?: number; high?: number } | null = null
+// The pin's EXACT bounds as requested (route query / depth chart). In the bin shapes the
+// working pin (activeRouteRange) moves onto the grid bins it funds; 'single' re-applies these
+// exact bounds (e.g. joining the linked pool) - see snapMinPriceToGrid (#110).
+let exactRouteRange: { low?: number; high?: number } | null = null
 const ROUTE_ENFORCE_TOLERANCE = 1e-6
 
 const disableSingleSlider = () => {
@@ -343,9 +359,24 @@ const resolveAssetFromRouteCode = (code?: string): IAsset | undefined => {
 
 const syncStorePairWithRoute = () => {
   if (!route?.params) return
+  // A route of another network is stale (a network switch whose navigation has not landed):
+  // its codes resolved on the new network make another pair (ALGO/ALGO -> tAlgo/tAlgo).
+  if (route.params.network && store.state.env !== route.params.network) return
 
   const routeAsset = resolveAssetFromRouteCode(route.params.assetCode as string | undefined)
   const routeCurrency = resolveAssetFromRouteCode(route.params.currencyCode as string | undefined)
+  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes (#110).
+  if (isSelfPair(routeAsset, routeCurrency)) return
+  // A route side not registered yet (useRouteParams resolves it via algod): both sides or
+  // nothing - half the route with the previous pair's other side is a pair nobody picked,
+  // and the pool / depth / balance loaders would run for it (#110).
+  const named = (code: string | string[] | undefined) => typeof code === 'string' && code !== ''
+  if (
+    (named(route.params.assetCode) && !routeAsset) ||
+    (named(route.params.currencyCode) && !routeCurrency)
+  ) {
+    return
+  }
 
   if (routeAsset && store.state.assetCode !== routeAsset.code) {
     store.state.assetCode = routeAsset.code
@@ -1120,6 +1151,22 @@ const parseScaledNumber = (value: string | undefined) => {
   return Number.isFinite(parsed) ? parsed : undefined
 }
 
+// The ?shape= the pool link arrived with (applyPoolRangeShape corrects only that one).
+let linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+// The ?tick= the pool link arrived with: by the time the pool's state is read, the store->route
+// sync may have written the width resolved for the PAIR, which is not the link's choice.
+let linkTickAtArrival = parseTickParam(route.query.tick)
+// applyPoolRangeShape replaced the link's (pre-#110) shape: that query value is not re-applied.
+let linkShapeCorrected = false
+// Whether the current pin came from the route query (applyRouteOverrides clears only that).
+let pinFromRouteQuery = false
+// The pool page whose own bounds were pinned (once per pool, see checkLoad).
+let poolPinnedFor: string | null = null
+// The request the grid window was last widened for (see applyRouteBoundsIfReady).
+let widenedForRequest: string | null = null
+// 'single' / 'wall' fund exactly the requested bounds; the bin shapes fund whole grid bins.
+// Declared before its first user (anti-freeze rule 7).
+const pinFundsExactBounds = () => state.shape === 'single' || state.shape === 'wall'
 const applyRouteBoundsIfReady = (source: string = 'route-query') => {
   if (state.e2eLocked) return
   if (!pendingRouteRange) return
@@ -1153,6 +1200,7 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
     if (!(wallPrice > 0)) {
       pendingRouteRange = null
       activeRouteRange = null
+      exactRouteRange = null
       return
     }
     // Keep the default-range recentering in setSliderAndTick from overriding the
@@ -1169,30 +1217,59 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
     return
   }
 
-  if (hasLow || hasHigh) {
-    activeRouteRange = {
-      low: hasLow ? (low as number) : activeRouteRange?.low,
-      high: hasHigh ? (high as number) : activeRouteRange?.high
+  // A request outside the current grid window would be clamped to an edge bin in the bin
+  // shapes: widen the window to cover it first (like a depth-chart selection does). Once per
+  // request - setChartData re-enters here with the wider grid; a grid that still cannot
+  // cover it (boundary cap) is not widened again (no recursion).
+  const currentDist = state.distribution
+  if (
+    !pinFundsExactBounds() &&
+    currentDist &&
+    Array.isArray(currentDist.labels) &&
+    currentDist.labels.length > 0
+  ) {
+    const windowLow = currentDist.min[0]!.toNumber()
+    const windowHigh = currentDist.max[currentDist.max.length - 1]!.toNumber()
+    // Keyed on the pair and the tick width too: another grid (pair switch, width change) may
+    // need widening again for the same bounds.
+    const requestKey = `${low}|${high}|${state.precision}|${currentPairKey()}`
+    const outside =
+      (hasLow && (low as number) < windowLow) || (hasHigh && (high as number) > windowHigh)
+    if (outside && widenedForRequest !== requestKey) {
+      widenedForRequest = requestKey
+      const nextMin = hasLow ? Math.min(state.minPrice, low as number) : state.minPrice
+      const nextMax = hasHigh ? Math.max(state.maxPrice, high as number) : state.maxPrice
+      // Only a real widening rebuilds the grid (and re-enters here); a window already that wide
+      // (grid cut by the boundary cap) falls through and places the request on what exists.
+      // ...and only if the widened grid can still hold both ends: the boundary cap cuts a too
+      // wide window (narrow ticks over decades) from the top, which would leave the high bound
+      // and the current price outside the grid - then the request is placed on what exists.
+      const widened = tickGridBoundaries(
+        nextMin,
+        nextMax,
+        state.precision,
+        MAX_DISTRIBUTION_BOUNDARIES
+      )
+      const fits =
+        widened.length > 1 &&
+        widened[widened.length - 1]! >= nextMax &&
+        (!(state.midPrice > 0) || widened[widened.length - 1]! >= state.midPrice)
+      if (fits && (nextMin !== state.minPrice || nextMax !== state.maxPrice)) {
+        state.minPrice = nextMin
+        state.maxPrice = nextMax
+        setChartData()
+        // Applied by the re-entry (pending cleared) - or still pending until the grid exists.
+        return
+      }
     }
   }
 
-  isApplyingRouteRange = true
-  let didMutate = false
-
-  if (hasLow && state.minPriceTrade !== low) {
-    state.minPriceTrade = low as number
-    didMutate = true
-  }
-
-  if (hasHigh && state.maxPriceTrade !== high) {
-    state.maxPriceTrade = high as number
-    didMutate = true
-  }
-
-  state.ticksCalculated = true
-
+  // The grid cells the request lands on (once the grid exists).
   const dist = state.distribution
-  if (dist && Array.isArray(dist.labels) && dist.labels.length > 0) {
+  const gridReady = !!dist && Array.isArray(dist.labels) && dist.labels.length > 0
+  let nextLow = 0
+  let nextHigh = 0
+  if (gridReady && dist) {
     const clampIndex = (index: number) => Math.max(0, Math.min(index, dist.labels.length - 1))
     const findClosestIndex = (
       values: Array<{ toNumber: () => number }>,
@@ -1218,9 +1295,59 @@ const applyRouteBoundsIfReady = (source: string = 'route-query') => {
 
     const lowIndex = findClosestIndex(dist.min, low, currentLowIdx)
     const highIndex = findClosestIndex(dist.max, high, currentHighIdx)
-    const nextLow = Math.min(lowIndex, highIndex)
-    const nextHigh = Math.max(lowIndex, highIndex)
+    nextLow = Math.min(lowIndex, highIndex)
+    nextHigh = Math.max(lowIndex, highIndex)
+    // The bin shapes fund whole grid bins: the request is placed on the bins it lands on,
+    // so the bounds shown, checked and pinned are the bounds funded (#110). Deterministic -
+    // re-applying the same request (route re-read, shape change) gives the same result, so
+    // nothing re-asserts an off-grid value against the grid snap (that froze the tab).
+    // 'single' / 'wall' fund exactly the requested bounds and keep them.
+    if (!pinFundsExactBounds()) {
+      // The bins CONTAINING the request (low rounds down, high rounds up): rounding each bound
+      // to its nearest boundary could add a bin the request never touches (1450-1460 on normal
+      // ticks became 1300-1600).
+      const containingLow = (value: number) => {
+        let index = 0
+        dist.min.forEach((boundary, i) => {
+          if (boundary.toNumber() <= value * (1 + 1e-12)) index = i
+        })
+        return index
+      }
+      const containingHigh = (value: number) => {
+        const i = dist.max.findIndex((boundary) => boundary.toNumber() >= value * (1 - 1e-12))
+        return i === -1 ? dist.max.length - 1 : i
+      }
+      if (hasLow) nextLow = containingLow(low as number)
+      if (hasHigh) nextHigh = containingHigh(high as number)
+      if (nextHigh < nextLow) nextHigh = nextLow
+      if (hasLow) low = dist.min[nextLow]!.toNumber()
+      if (hasHigh) high = dist.max[nextHigh]!.toNumber()
+    }
+  }
 
+  if (hasLow || hasHigh) {
+    activeRouteRange = {
+      low: hasLow ? (low as number) : activeRouteRange?.low,
+      high: hasHigh ? (high as number) : activeRouteRange?.high
+    }
+  }
+
+  isApplyingRouteRange = true
+  let didMutate = false
+
+  if (hasLow && state.minPriceTrade !== low) {
+    state.minPriceTrade = low as number
+    didMutate = true
+  }
+
+  if (hasHigh && state.maxPriceTrade !== high) {
+    state.maxPriceTrade = high as number
+    didMutate = true
+  }
+
+  state.ticksCalculated = true
+
+  if (gridReady) {
     if (state.prices[0] !== nextLow || state.prices[1] !== nextHigh) {
       state.prices = [nextLow, nextHigh]
       didMutate = true
@@ -1247,6 +1374,14 @@ const updateRouteQuery = (updates: Record<string, string | undefined>) => {
 // against distribution rebuilds, but it also reverts user moves — so once the user
 // takes over we release the pin and drop low/high from the URL (so it can't re-pin
 // and the URL isn't stale). Cleared synchronously so the current move isn't reverted.
+// A chart selection replaces a pin from the route: the link's low/high leave the query too,
+// or the next query change (a shape or fee pick) would re-apply the old range over it.
+const replaceRoutePinWithChartSelection = () => {
+  if (pinFromRouteQuery && (route.query.low !== undefined || route.query.high !== undefined)) {
+    updateRouteQuery({ low: undefined, high: undefined })
+  }
+  pinFromRouteQuery = false
+}
 const releaseRoutePriceRange = () => {
   if (state.e2eLocked) return
   // Typing/dragging a price is a deliberate edit: late tick stats must not re-center it.
@@ -1254,7 +1389,10 @@ const releaseRoutePriceRange = () => {
   const hadPin = activeRouteRange !== null || pendingRouteRange !== null
   const hadQuery = route.query.low !== undefined || route.query.high !== undefined
   activeRouteRange = null
+  exactRouteRange = null
   pendingRouteRange = null
+  // No pin of the route is left: the flag must not claim one.
+  pinFromRouteQuery = false
   if (hadQuery) {
     updateRouteQuery({ low: undefined, high: undefined })
   }
@@ -1271,7 +1409,16 @@ const applyRouteOverrides = () => {
   }
 
   const rawShape = (route.query.shape as string | undefined)?.toLowerCase()
-  if (rawShape && allowedShapeValues.has(rawShape) && state.shape !== rawShape) {
+  // Once the query holds another shape (the corrected one written back), a later explicit
+  // ?shape= - back/forward, a pasted link - is the user's again, the link's value included.
+  if (linkShapeCorrected && rawShape !== linkShapeAtArrival) linkShapeCorrected = false
+  const correctedLinkShape = linkShapeCorrected && rawShape === linkShapeAtArrival
+  if (
+    rawShape &&
+    allowedShapeValues.has(rawShape) &&
+    state.shape !== rawShape &&
+    !correctedLinkShape
+  ) {
     state.shape = rawShape as typeof state.shape
   }
 
@@ -1284,10 +1431,18 @@ const applyRouteOverrides = () => {
 
   if (hasPriceOverride) {
     pendingRouteRange = { low, high }
+    // A genuine inbound request: its bounds are the exact ones (re-assertions are not).
+    exactRouteRange = { low, high }
+    widenedForRequest = null
+    pinFromRouteQuery = true
     applyRouteBoundsIfReady('route-query')
-  } else {
+  } else if (pinFromRouteQuery) {
+    // The route's low/high are gone: its pin goes too (a pin of another origin - the pool's
+    // own bounds, a chart selection - stays).
+    pinFromRouteQuery = false
     pendingRouteRange = null
     activeRouteRange = null
+    exactRouteRange = null
     recalculateSingleDepositBounds()
   }
 }
@@ -1402,17 +1557,21 @@ const sliderPrice2DistributionPrice = (sliderPricePoint: number, getMin: boolean
 // the 'focused' shape, so the user can slide the range and seed nearby bins too.
 // Falls back to the single-bin shape when no width fits the range.
 const applyPoolRangeShape = (low: number, high: number) => {
-  if (!(high > low)) {
-    state.shape = 'wall'
-    return
-  }
-  const suggested = suggestTickTypeForRange(low, high)
-  if (suggested) {
-    // An explicit ?tick= in the link is the user's choice and wins over the width this
-    // pool's range suggests; without one, the suggestion is used and published (below)
-    // so the depth chart and the URL follow it.
-    const routeTick = parseTickParam(route.query.tick)
-    const precision = precisionForTickType(routeTick ?? suggested)
+  // An explicit ?shape= in the link is the user's (or the link builder's) choice and wins.
+  const rawShape = (route.query.shape as string | undefined)?.toLowerCase()
+  const explicitShape = !!rawShape && allowedShapeValues.has(rawShape)
+  // An explicit ?tick= in the LINK wins over the width this pool's range suggests (not one the
+  // page wrote since: without one, every width is tried).
+  const routeTick = linkTickAtArrival
+  // 'focused' only when the pool is a bin of that width's grid; an off-grid pool can only be
+  // joined exactly in 'single' (#110, see poolLinkShape).
+  const decision = poolLinkShape(low, high, routeTick ?? undefined)
+  const binShape = rawShape === 'focused' || rawShape === 'spread' || rawShape === 'equal'
+  const linkShape = rawShape === linkShapeAtArrival
+  // The width follows the pool only when a bin shape ends up applied: a link asking for
+  // 'single' / 'wall' keeps the page's width (no grid rebuild for a shape that ignores it).
+  if (decision.shape === 'focused' && (!explicitShape || binShape)) {
+    const precision = precisionForTickType(decision.tickType)
     // The range this link opens fixes the width; late stats must not move it.
     precisionIsProvisional = false
     if (state.precision !== precision) {
@@ -1420,9 +1579,22 @@ const applyPoolRangeShape = (low: number, high: number) => {
       // Re-center the range on the new precision's grid on the next rebuild.
       state.ticksCalculated = false
     }
-    state.shape = 'focused'
-  } else {
-    state.shape = 'single'
+  }
+  // A pool that is not one bin of the width in effect (legacy off-grid, several bins, or a
+  // link built before #110 that said 'focused' for it) cannot be joined by a bin shape - it
+  // would fund other pools - so 'single' wins over a bin shape in the link. (The current link
+  // builder only says 'focused' for a one-bin pool, with that width as ?tick=.)
+  // Only the shape the LINK arrived with is corrected - never one the user picked meanwhile.
+  // ...and so does a single-price pool (low === high): a bin shape would put a degenerate
+  // range into the bin placement.
+  if (
+    !explicitShape ||
+    (binShape && linkShape && (decision.shape === 'single' || decision.shape === 'wall'))
+  ) {
+    // The link's own shape was corrected: the route query still saying it (the shape
+    // watcher's write is async) must not restore it (see applyRouteOverrides).
+    if (explicitShape && decision.shape !== rawShape) linkShapeCorrected = true
+    state.shape = decision.shape
   }
 }
 
@@ -1458,7 +1630,13 @@ const findNearestGridIndex = (
 // Snap a typed low price onto the nearest tick boundary. Values outside the grid
 // clamp to the first/last tick (so the edges behave), and low is kept <= high.
 // Assignments are guarded by `!==` so this converges without a feedback loop.
+// A pinned bound (activeRouteRange: route query or the depth chart's range) is re-asserted on
+// every change, so the snap must not move it - the two overwrote each other for ever on an
+// off-grid pin and froze the tab (#110, anti-freeze rule 3). The pin is placed correctly
+// where it is applied instead (applyRouteBoundsIfReady: on the funded grid bins in the bin
+// shapes, exact in 'single' / 'wall'). A user edit releases the pin first.
 const snapMinPriceToGrid = () => {
+  if (typeof activeRouteRange?.low === 'number') return
   const dist = state.distribution
   if (!dist || !dist.min || dist.min.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.min, state.minPriceTrade)
@@ -1472,6 +1650,7 @@ const snapMinPriceToGrid = () => {
 // Snap a typed high price onto the nearest tick boundary, clamping at the edges
 // and keeping high >= low.
 const snapMaxPriceToGrid = () => {
+  if (typeof activeRouteRange?.high === 'number') return
   const dist = state.distribution
   if (!dist || !dist.max || dist.max.length === 0 || state.prices.length !== 2) return
   let idx = findNearestGridIndex(dist.max, state.maxPriceTrade)
@@ -1523,6 +1702,11 @@ const initPriceDecimalsState = () => {
   setChartData()
 }
 const checkLoad = async () => {
+  // The route's network is applied by useRouteParams (ManageLiquidity). Until the route and
+  // the app agree, this page's route is stale: re-applying its network here switched the app
+  // BACK when the header changed the network on a pool page (setChain re-runs checkLoad
+  // before the header's navigation lands).
+  if (route.params.network && store.state.env !== route.params.network) return
   syncStorePairWithRoute()
   // In E2E locked mode, skip any network/state derived overrides
   if (state.e2eLocked) {
@@ -1534,14 +1718,6 @@ const checkLoad = async () => {
     state.minPriceTrade = e2ePool.min
     state.maxPriceTrade = e2ePool.max
     return
-  }
-  if (route.params.network) {
-    if (store.state.env !== route.params.network) {
-      console.log('Setting network to:', route.params.network)
-      store.setChain(
-        route.params.network as 'mainnet-v1.0' | 'voimain-v1.0' | 'testnet-v1.0' | 'dockernet-v1'
-      )
-    }
   }
   if (route.params.ammAppId && store.state.clientConfig) {
     const dummyAddress = 'TESTNTTTJDHIF5PJZUBTTDYYSKLCLM6KXCTWIOOTZJX5HO7263DPPMM2SU'
@@ -1559,11 +1735,32 @@ const checkLoad = async () => {
       defaultSender: dummyAddress,
       defaultSigner: dummyTransactionSigner
     })
+    const poolId = String(route.params.ammAppId)
     const ammPoolState = await biatecClammPoolClient.state.global.getAll()
-    if (ammPoolState && ammPoolState.priceMin && ammPoolState.priceMax) {
-      state.minPriceTrade = Number(ammPoolState.priceMin) / 1e9
-      state.maxPriceTrade = Number(ammPoolState.priceMax) / 1e9
-      applyPoolRangeShape(state.minPriceTrade, state.maxPriceTrade)
+    // Another pool was opened meanwhile: this pool's state belongs to no page any more.
+    if (String(route.params.ammAppId) !== poolId) return
+    // The pool's arrival is handled ONCE per pool id (shape, width, pin): checkLoad re-runs
+    // (sign-in, client config, a decimals correction) must not override what the user did
+    // since - their shape, width or edited range (#110).
+    const firstVisit = poolPinnedFor !== poolId
+    if (firstVisit && ammPoolState && ammPoolState.priceMin && ammPoolState.priceMax) {
+      poolPinnedFor = poolId
+      const poolLow = Number(ammPoolState.priceMin) / 1e9
+      const poolHigh = Number(ammPoolState.priceMax) / 1e9
+      const precisionBefore = state.precision
+      applyPoolRangeShape(poolLow, poolHigh)
+      // A width change: the grid the pin is placed on must be that width's, not the old one.
+      if (state.precision !== precisionBefore && state.midPrice > 0) setChartData()
+      if (!activeRouteRange && !pendingRouteRange) {
+        // No range in the link: the pool's own bounds are the request, pinned like one (#110) -
+        // exact in 'single' / 'wall' (joins exactly this pool; the grid snap used to move an
+        // off-grid pool's bounds to other boundaries), placed on its bin in the bin shapes.
+        pendingRouteRange = { low: poolLow, high: poolHigh }
+        exactRouteRange = { low: poolLow, high: poolHigh }
+        widenedForRequest = null
+        pinFromRouteQuery = false
+        applyRouteBoundsIfReady('pool-load')
+      }
     }
   }
 
@@ -1579,7 +1776,30 @@ const checkLoad = async () => {
 // Serializes overlapping fetchData runs (pair switch while a fetch is in flight):
 // only the latest run may write the fetched price / follow up with checkLoad.
 let fetchDataToken = 0
+// Set by the decimals-correction watcher: the next fetchData re-resolves the price even while
+// the price editor is open (the shown price came from a wrong scale).
+let resolvePriceDespiteEditor = false
+// True only while the user has the price editor open via "Change price" (showPriceForm also
+// opens when no source has a price, which is not the user editing).
+let userEditingMidPrice = false
+// ...and only while it is open: whatever closes the editor (apply, cancel, an adopted
+// price) ends the user's edit. Writes a plain variable - no reactive loop.
+watch(
+  () => state.showPriceForm,
+  (open) => {
+    if (!open) userEditingMidPrice = false
+  }
+)
 const fetchData = async () => {
+  // Kept until the latest run completes (cleared in the finally below): a superseded forced
+  // run must not lose the request.
+  const forceResolve = resolvePriceDespiteEditor
+  // A forced re-resolve replaces a wrong-scale price: an open editor holding a draft of that
+  // price is closed (Apply would write the wrong scale back as a manual price).
+  if (forceResolve && userEditingMidPrice) {
+    userEditingMidPrice = false
+    state.showPriceForm = false
+  }
   const requestToken = ++fetchDataToken
   syncStorePairWithRoute()
   const isCypressEnv = typeof window !== 'undefined' && !!window.Cypress
@@ -1681,6 +1901,7 @@ const fetchData = async () => {
       state.precision = Math.min(assetAsset.precision, assetCurrency.precision)
       state.midPrice = e2ePool.price
       state.midPriceResolvedPairKey = pairKey
+      state.midPriceSource = 'reference'
       state.minPriceTrade = e2ePool.min
       state.maxPriceTrade = e2ePool.max
       console.log('[E2E] Initial pool bounds assigned', {
@@ -1749,9 +1970,32 @@ const fetchData = async () => {
         low: routeLowOverride,
         high: routeHighOverride
       }
+      exactRouteRange = { ...pendingRouteRange }
+      widenedForRequest = null
       applyRouteBoundsIfReady('cypress-bypass')
     }
-    if (skipExternalPrice && typeof fallbackMidFromRoute === 'number') {
+    // A re-run for the SAME pair (route pair-order redirect, settings sync, sign-in) keeps
+    // what the user did: a price they set, or the price editor they just opened - it used to
+    // close the editor and overwrite the manual price with a re-resolved one (#110).
+    if (
+      state.midPriceResolvedPairKey === pairKey &&
+      state.midPrice > 0 &&
+      (state.midPriceSource === 'manual' ||
+        (userEditingMidPrice && state.showPriceForm && !forceResolve))
+    ) {
+      priceLoadedFromProvider = true
+      // The kept price still needs a tick grid when a pair switch cleared it (switching back
+      // to this pair): rebuild it the way an adopted price does.
+      if (!state.distribution || !state.ticksCalculated || !state.pricesApplied) {
+        const precision = await derivedPrecision()
+        if (precision === null || requestToken !== fetchDataToken) return
+        state.precision = resolveInitialPrecision(precision, pairKey)
+        state.ticksCalculated = false
+        setSliderAndTick()
+        state.pricesApplied = true
+      }
+    }
+    if (!priceLoadedFromProvider && skipExternalPrice && typeof fallbackMidFromRoute === 'number') {
       state.midPrice = fallbackMidFromRoute
       state.midPriceResolvedPairKey = pairKey
       state.midPriceSource = 'reference'
@@ -1863,7 +2107,13 @@ const fetchData = async () => {
           currency: store.state.pair.currency.symbol
         })
 
-        if (store.state.price == 0) {
+        // The order form's price only from a pair whose decimals are known: a placeholder
+        // side's orderbook price is mis-scaled by orders of magnitude (as in MarketDepth).
+        if (
+          store.state.price == 0 &&
+          hasKnownDecimals(store.state.pair.asset) &&
+          hasKnownDecimals(store.state.pair.currency)
+        ) {
           store.state.price = state.midPrice
         }
 
@@ -1897,6 +2147,7 @@ const fetchData = async () => {
   } finally {
     state.fetchingQuotes = false
     if (requestToken === fetchDataToken) {
+      if (forceResolve) resolvePriceDespiteEditor = false
       await checkLoad()
     }
   }
@@ -1904,6 +2155,17 @@ const fetchData = async () => {
 watch(
   () => route.params.ammAppId,
   () => {
+    // Another pool link: its own arrival (shape, pin). A pin that did not come from the route
+    // (the previous pool's own bounds) belongs to the previous pool.
+    linkShapeAtArrival = (route.query.shape as string | undefined)?.toLowerCase()
+    linkTickAtArrival = parseTickParam(route.query.tick)
+    linkShapeCorrected = false
+    poolPinnedFor = null
+    if (!pinFromRouteQuery) {
+      pendingRouteRange = null
+      activeRouteRange = null
+      exactRouteRange = null
+    }
     fetchData()
   }
 )
@@ -1926,12 +2188,18 @@ watch(
     if (asset === prevAsset && currency === prevCurrency) return
     pendingRouteRange = null
     activeRouteRange = null
+    exactRouteRange = null
+    // The previous pair's low/high are no request for this one: a later query change (fee,
+    // shape) must not re-apply them (#110). A link that brings its own range re-pins.
+    pinFromRouteQuery = false
     store.state.liquidityPriceRange = null
     store.state.liquidityGridWindow = null
     state.distribution = null
     lastDistributionParams = null
     state.ticksCalculated = false
     state.pricesApplied = false
+    // Another pair: nothing of the previous pair's price editing carries over.
+    userEditingMidPrice = false
     fetchData()
   }
 )
@@ -1941,6 +2209,18 @@ watch(
     if (config && route.params.ammAppId) {
       void checkLoad()
     }
+  }
+)
+// checkLoad (pool list, pool pin) skips a route of another network - the header's switch
+// whose navigation has not landed yet. Once route and active network agree again - the
+// route landing, or the network following back a refused navigation - it runs again, or the
+// form would keep the previous network's pools (#110).
+watch(
+  () => [route.params.network, store.state.env] as const,
+  ([network, env], [previousNetwork, previousEnv]) => {
+    if (state.e2eLocked || network !== env) return
+    if (network === previousNetwork && env === previousEnv) return
+    void checkLoad()
   }
 )
 watch(
@@ -1984,6 +2264,17 @@ watch(
       updateRouteQuery({ shape: newShape.toString() })
     }
     setChartData()
+    // The range follows the shape (#110): a pinned request is placed again for the new shape
+    // (on the grid bins in the bin shapes, exact in 'single' / 'wall' - its exact bounds are
+    // kept for that); an unpinned off-grid range moves onto the bins a bin shape funds.
+    if (exactRouteRange && activeRouteRange) {
+      pendingRouteRange = { ...exactRouteRange }
+      widenedForRequest = null
+      applyRouteBoundsIfReady('shape-change')
+    } else if (!pinFundsExactBounds()) {
+      snapMinPriceToGrid()
+      snapMaxPriceToGrid()
+    }
     recalculateSingleDepositBounds()
   }
 )
@@ -2034,7 +2325,10 @@ watch(
       targetLow !== undefined &&
       Math.abs(state.minPriceTrade - targetLow) > ROUTE_ENFORCE_TOLERANCE
     ) {
-      pendingRouteRange = { low: targetLow, high: targetHigh }
+      // Re-placed from the exact request (activeRouteRange may already be grid-placed).
+      pendingRouteRange = exactRouteRange
+        ? { ...exactRouteRange }
+        : { low: targetLow, high: targetHigh }
       applyRouteBoundsIfReady('min-enforce')
       return
     }
@@ -2112,7 +2406,10 @@ watch(
       targetHigh !== undefined &&
       Math.abs(state.maxPriceTrade - targetHigh) > ROUTE_ENFORCE_TOLERANCE
     ) {
-      pendingRouteRange = { low: targetLow, high: targetHigh }
+      // Re-placed from the exact request (activeRouteRange may already be grid-placed).
+      pendingRouteRange = exactRouteRange
+        ? { ...exactRouteRange }
+        : { low: targetLow, high: targetHigh }
       applyRouteBoundsIfReady('max-enforce')
       return
     }
@@ -2171,8 +2468,44 @@ const loadBalances = async (background = false) => {
   })
   return balancesLoadingPromises[key]
 }
+// A pair side registered as a decimals placeholder shows no balance (#110); once a source
+// corrects it in the registry, load the balances with the real scale. Keyed per asset id,
+// so it fires only when the SAME asset went from unknown to known (not on a pair switch).
+// Not immediate (rule 7); it writes only form state - never the registry - so it cannot loop.
+watch(
+  () => {
+    void AssetsService.customAssetsVersion.value
+    return [store.state.assetCode, store.state.currencyCode].map((code) => {
+      const asset = AssetsService.getAsset(code, store.state.env)
+      return asset ? `${asset.assetId}:${asset.decimalsUnknown === true}` : ''
+    })
+  },
+  (now, before) => {
+    const corrected = now.some((side, i) => {
+      const [id, unknown] = side.split(':')
+      const [prevId, prevUnknown] = (before[i] ?? '').split(':')
+      return id !== '' && id === prevId && prevUnknown === 'true' && unknown === 'false'
+    })
+    if (!corrected) return
+    // Signed out there is no balance to load (and loadBalances would clear typed amounts).
+    // Background mode: only the balances, maximum and clamp follow the real scale - the
+    // deposit amounts are the user's (a foreground load fills every 0 with the whole balance,
+    // a deliberate 0 included, and skips the ratio split); Max is enabled on that side again.
+    if (authStore.account) void loadBalances(true)
+    // A price derived from the placeholder's 0-decimal scale (the orderbook fallback; the
+    // aggregated / on-chain prices do not depend on it) is wrong too: resolve it again,
+    // even with the editor open.
+    if (state.midPriceSource === 'orderbook') {
+      resolvePriceDespiteEditor = true
+      fetchData()
+    }
+  }
+)
 // The deposit inputs' maximum applies only with a signed-in account whose balances are known.
 const balancesReady = computed(() => !!authStore.account && state.balancesLoaded)
+// Per side: one side with unknown decimals must not lift the other side's maximum.
+const assetBalanceReady = computed(() => balancesReady.value && state.balanceAssetKnown)
+const currencyBalanceReady = computed(() => balancesReady.value && state.balanceCurrencyKnown)
 
 // The balances belong to one account + pair + network: as soon as any of them changes, the values
 // in state.balanceAsset/balanceCurrency are stale until the reload that this change triggers ends.
@@ -2311,7 +2644,11 @@ const doLoadBalances = async (background: boolean) => {
     let currencyInitializedFromZero = false
 
     if (currentAsset) {
-      const assetBalance = getBalanceForAsset(currentAsset.assetId, currentAsset.decimals)
+      // Unknown decimals (#110): neither shown nor pre-filled with a guessed scale - the
+      // correction reloads the balances.
+      const assetBalance = currentAsset.decimalsUnknown
+        ? 0
+        : getBalanceForAsset(currentAsset.assetId, currentAsset.decimals)
       log(`Setting state.balanceAsset to ${assetBalance}`)
       state.balanceAsset = assetBalance
       // Only set depositAssetAmount to balance if it's currently 0 (initial load)
@@ -2322,16 +2659,14 @@ const doLoadBalances = async (background: boolean) => {
       } else {
         log(`Keeping existing state.depositAssetAmount: ${state.depositAssetAmount}`)
       }
-      // sync pair.asset if outdated
-      if (store.state.pair.asset.code !== currentAsset.code) {
-        log(
-          `Syncing store.state.pair.asset from ${store.state.pair.asset.code} to ${currentAsset.code}`
-        )
-        store.state.pair.asset = currentAsset
-      }
 
       // Show warning if balance is 0 and asset is not ALGO (might need opt-in)
-      if (!background && assetBalance === 0 && currentAsset.assetId !== 0) {
+      if (
+        !background &&
+        assetBalance === 0 &&
+        currentAsset.assetId !== 0 &&
+        !currentAsset.decimalsUnknown
+      ) {
         console.warn(
           `⚠️ Zero balance for ${currentAsset.name} (${currentAsset.code}). If you own this asset, your account may not be opted-in.`
         )
@@ -2350,7 +2685,9 @@ const doLoadBalances = async (background: boolean) => {
       }
     }
     if (currentCurrency) {
-      const currencyBalance = getBalanceForAsset(currentCurrency.assetId, currentCurrency.decimals)
+      const currencyBalance = currentCurrency.decimalsUnknown
+        ? 0
+        : getBalanceForAsset(currentCurrency.assetId, currentCurrency.decimals)
       log(`Setting state.balanceCurrency to ${currencyBalance}`)
       state.balanceCurrency = currencyBalance
       // Only set depositCurrencyAmount to balance if it's currently 0 (initial load)
@@ -2361,13 +2698,6 @@ const doLoadBalances = async (background: boolean) => {
       } else {
         log(`Keeping existing state.depositCurrencyAmount: ${state.depositCurrencyAmount}`)
       }
-      // sync pair.currency if outdated
-      if (store.state.pair.currency.code !== currentCurrency.code) {
-        log(
-          `Syncing store.state.pair.currency from ${store.state.pair.currency.code} to ${currentCurrency.code}`
-        )
-        store.state.pair.currency = currentCurrency
-      }
     } else {
       console.warn('loadBalances: currency not found for code', store.state.currencyCode)
       state.balanceCurrency = 0
@@ -2376,11 +2706,39 @@ const doLoadBalances = async (background: boolean) => {
       }
     }
 
+    // Sync an outdated store pair with the codes - both sides in ONE write (anti-freeze rules
+    // 2 and 8): side by side, a pair sharing an asset with the old one on the other side
+    // formed a self-pair in between, which setPairIfChanged refuses, leaving a mixed pair.
+    // Intentionally nothing while one side is unresolved (an asa<id> still being registered):
+    // a half pair is a pair nobody picked; useRouteParams writes it once both sides exist.
+    if (
+      currentAsset &&
+      currentCurrency &&
+      (store.state.pair.asset.code !== currentAsset.code ||
+        store.state.pair.currency.code !== currentCurrency.code)
+    ) {
+      log('Syncing store.state.pair with the codes', currentAsset.code, currentCurrency.code)
+      setPairIfChanged(store.state, {
+        ...store.state.pair,
+        asset: currentAsset,
+        currency: currentCurrency
+      })
+    }
+
     // The balances just changed (a deposit, a withdrawal, a swap...): a deposit amount typed earlier
     // must never exceed what the account holds now - bring it down to the new maximum.
     if (balancesKey() === keyAtStart) {
+      // A side with unknown decimals has no known balance (0 is not a confirmed zero): THAT
+      // side's deposit max stays off until the correction reloads; the other side keeps its
+      // max and clamp (#110).
+      const known = {
+        asset: !!currentAsset && !currentAsset.decimalsUnknown,
+        currency: !!currentCurrency && !currentCurrency.decimalsUnknown
+      }
+      state.balanceAssetKnown = known.asset
+      state.balanceCurrencyKnown = known.currency
       state.balancesLoaded = true
-      clampDepositsToBalances({ asset: !!currentAsset, currency: !!currentCurrency })
+      clampDepositsToBalances(known)
     }
 
     // Initial-load "lock ratio" split: instead of defaulting both sides to their full
@@ -4000,9 +4358,11 @@ const executeAddLiquidity = async () => {
 // stale); the form edits a draft so nothing moves until Apply.
 const editMidPrice = () => {
   state.midPriceDraft = state.midPrice
+  userEditingMidPrice = true
   state.showPriceForm = true
 }
 const cancelMidPriceEdit = () => {
+  userEditingMidPrice = false
   state.showPriceForm = false
 }
 
@@ -4011,6 +4371,7 @@ const applyMidPriceClick = () => {
   state.midPrice = state.midPriceDraft
   state.midPriceResolvedPairKey = currentPairKey()
   state.midPriceSource = 'manual'
+  userEditingMidPrice = false
   state.showPriceForm = false
   state.pricesApplied = true
   state.ticksCalculated = false
@@ -4094,7 +4455,11 @@ const setSliderAndTick = () => {
     const routeLow = typeof activeRouteRange?.low === 'number' ? activeRouteRange.low : undefined
     const routeHigh = typeof activeRouteRange?.high === 'number' ? activeRouteRange.high : undefined
     if (routeLow !== undefined || routeHigh !== undefined) {
-      pendingRouteRange = { low: routeLow, high: routeHigh }
+      // A grid rebuild places the EXACT request again (activeRouteRange may already be placed
+      // on the previous grid's bins).
+      pendingRouteRange = exactRouteRange
+        ? { ...exactRouteRange }
+        : { low: routeLow, high: routeHigh }
       applyRouteBoundsIfReady('set-slider-active-route')
       if (state.ticksCalculated) {
         initPriceDecimalsState()
@@ -4132,13 +4497,30 @@ const setSliderAndTick = () => {
       state.maxPrice = state.midPrice / visible
     }
   } else {
+    // No distribution yet. Anti-freeze rule 3 (#110): this branch ran in a loop with a pinned
+    // range (any 'single'-shape link with low/high froze the tab): with no mid price yet it
+    // wrote 0 bounds, the pin re-asserted its own, the next pass wrote 0 again, and every pass
+    // assigned a fresh prices array. So: never overwrite pinned bounds, derive nothing from a
+    // zero mid price, and write only values that differ.
     const trade = tradeRangeFactor()
     const visible = visibleRangeFactor()
-    state.minPriceTrade = state.midPrice * trade
-    state.maxPriceTrade = state.midPrice / trade
-    state.minPrice = state.midPrice * visible
-    state.maxPrice = state.midPrice / visible
-    state.prices = [0, 10]
+    if (state.midPrice > 0) {
+      if (typeof activeRouteRange?.low !== 'number') {
+        const low = state.midPrice * trade
+        if (state.minPriceTrade !== low) state.minPriceTrade = low
+      }
+      if (typeof activeRouteRange?.high !== 'number') {
+        const high = state.midPrice / trade
+        if (state.maxPriceTrade !== high) state.maxPriceTrade = high
+      }
+      const visibleLow = state.midPrice * visible
+      const visibleHigh = state.midPrice / visible
+      if (state.minPrice !== visibleLow) state.minPrice = visibleLow
+      if (state.maxPrice !== visibleHigh) state.maxPrice = visibleHigh
+    }
+    if (state.prices.length !== 2 || state.prices[0] !== 0 || state.prices[1] !== 10) {
+      state.prices = [0, 10]
+    }
     console.log('state.prices.no distribution yet', state.prices)
   }
   initPriceDecimalsState()
@@ -4165,9 +4547,11 @@ const tickTypeLabel = (type: TickType): string => t(`components.addLiquidity.tic
 const tickTypeCount = (type: TickType): number => state.tickTypeStats[type]?.count ?? 0
 const selectTickType = (type: TickType) => {
   precisionIsProvisional = false
-  applyTickPrecision(precisionForTickType(type))
+  applyTickPrecision(precisionForTickType(type), true)
 }
-const applyTickPrecision = (precision: number) => {
+// `userChoice`: a width picked by the user (this panel's buttons, the depth chart), not one
+// arriving with the link itself - only such a choice also drops the link's low/high.
+const applyTickPrecision = (precision: number, userChoice = false) => {
   // A call into here (this panel's buttons, or the depth chart's own control —
   // both funnel through here) is a deliberate choice FOR THE PAIR CURRENTLY ON
   // SCREEN, confirmed BEFORE the `state.precision === precision` early return
@@ -4188,8 +4572,22 @@ const applyTickPrecision = (precision: number) => {
   // A coarse grid (e.g. wide/precision 0) can't represent the pinned price, so the
   // route enforcement would fight snapMin/MaxPriceToGrid forever. Clearing it lets
   // the range settle on the new grid (and become movable).
+  // A width arriving WITH the link keeps the link's range: it is placed again on the new
+  // width's grid once that grid exists (below).
+  const keepLinkRange =
+    !userChoice && pinFromRouteQuery && exactRouteRange ? { ...exactRouteRange } : null
   activeRouteRange = null
+  exactRouteRange = null
   pendingRouteRange = null
+  // The user's width over a pin from the link: its low/high leave the query too, or the next
+  // query change (a fee or shape pick, applyRouteOverrides) would pin the old range again
+  // over the new width. A width arriving WITH the link keeps them (re-placed below).
+  if (userChoice && pinFromRouteQuery) {
+    if (route.query.low !== undefined || route.query.high !== undefined) {
+      updateRouteQuery({ low: undefined, high: undefined })
+    }
+    pinFromRouteQuery = false
+  }
   // Rebuild the distribution for the new precision, then let setSliderAndTick
   // (ticksCalculated=false) re-center the range on that fresh grid.
   state.ticksCalculated = false
@@ -4198,6 +4596,12 @@ const applyTickPrecision = (precision: number) => {
   state.maxPrice = state.midPrice / visible
   state.prices = [0, 10]
   setChartData()
+  if (keepLinkRange) {
+    pendingRouteRange = { ...keepLinkRange }
+    exactRouteRange = keepLinkRange
+    widenedForRequest = null
+    applyRouteBoundsIfReady('route-width')
+  }
 }
 // Every assignment of state.precision (derived default, pool-range suggestion, a pick in
 // either panel) must reach the depth chart and the route: applyPoolRangeShape used to set
@@ -4254,7 +4658,11 @@ watch(
     if (typeof precision !== 'number' || state.e2eLocked) return
     // A different width arriving through the store (depth chart pick, route) is a choice.
     if (precision !== state.precision) precisionIsProvisional = false
-    applyTickPrecision(precision)
+    // From the route (the link's own ?tick=, already in the query) or from the depth chart
+    // (the query follows only after this, through useLiquiditySettingsRoute).
+    const routeTick = parseTickParam(route.query.tick)
+    const fromRoute = routeTick !== null && precisionForTickType(routeTick) === precision
+    applyTickPrecision(precision, !fromRoute)
   }
 )
 
@@ -4293,6 +4701,7 @@ watch(
 // (the slider index and the wall price input), exactly like a user edit would.
 const applyWallSelection = (price: number) => {
   activeRouteRange = null
+  exactRouteRange = null
   pendingRouteRange = null
   if (state.shape !== 'wall') state.shape = 'wall'
   // A wall order sits at an exact price (GD/USD has one at 0.9) that only exists on some
@@ -4338,6 +4747,7 @@ watch(
     if (range.min === range.max) {
       if (!(range.min > 0)) return
       if (state.shape === 'wall' && range.min === state.minPriceTrade) return
+      replaceRoutePinWithChartSelection()
       applyWallSelection(range.min)
       return
     }
@@ -4347,9 +4757,11 @@ watch(
     // e.g. when the provider price fetch failed and the window was anchored on a
     // default/stale mid price. Pinning such a selection onto the stale grid clamps it
     // to the window edge (the low bound famously collapsed to the bottom tick), so
-    // instead rebuild the window around the selection and snap onto the FRESH grid.
-    // Driven as a direct user-edit (no route pin) so the pin-enforcement and
-    // grid-snap watchers cannot fight over off-grid values.
+    // instead rebuild the window around the selection and place it on the FRESH grid.
+    // The selection is pinned (pendingRouteRange / exactRouteRange) and placed by
+    // applyRouteBoundsIfReady exactly like a link's range: on the containing grid bins in
+    // the bin shapes, exact in 'single'/'wall'. The snap watchers skip pinned bounds, so
+    // they never fight the placement (an off-grid pin vs snap loop froze tabs, rule 3).
     const currentDist = state.distribution
     const windowLow = currentDist?.min?.length ? currentDist.min[0].toNumber() : undefined
     const windowHigh = currentDist?.max?.length
@@ -4361,36 +4773,41 @@ watch(
       range.min < windowLow ||
       range.max > windowHigh
     ) {
-      if (!(state.midPrice > 0) || state.showPriceForm) {
+      // (not over a price editor the user opened)
+      if (!(state.midPrice > 0) || (state.showPriceForm && !userEditingMidPrice)) {
         // No trustworthy mid price yet: the chart's pools-derived reference price is
         // the best available anchor, else the selection's geometric middle.
         state.midPrice = store.state.liquidityReferencePrice ?? Math.sqrt(range.min * range.max)
         state.midPriceResolvedPairKey = currentPairKey()
+        state.midPriceSource = 'reference'
+        userEditingMidPrice = false
         state.showPriceForm = false
         state.pricesApplied = true
       }
-      activeRouteRange = null
+      // Rebuild the window around the price and the selection, then place the selection like
+      // any request (containing bins in the bin shapes, exact in single / wall; #110) - the
+      // nearest-boundary snap here could add a bin the selection never touches.
+      // The old pin goes first: setChartData applies a pending one, which would widen the
+      // window toward it and write its bounds before the selection is placed.
+      replaceRoutePinWithChartSelection()
       pendingRouteRange = null
+      activeRouteRange = null
+      exactRouteRange = null
       const visible = visibleRangeFactor()
       state.minPrice = Math.min(state.midPrice * visible, range.min)
       state.maxPrice = Math.max(state.midPrice / visible, range.max)
       state.ticksCalculated = true
       setChartData()
-      const dist = state.distribution
-      if (dist?.min?.length && dist?.max?.length) {
-        const lowIdx = findNearestGridIndex(dist.min, range.min)
-        const highIdx = findNearestGridIndex(dist.max, range.max)
-        if (lowIdx !== null && highIdx !== null) {
-          const nextLow = Math.min(lowIdx, highIdx)
-          const nextHigh = Math.max(lowIdx, highIdx)
-          state.prices = [nextLow, nextHigh]
-          state.minPriceTrade = dist.min[nextLow].toNumber()
-          state.maxPriceTrade = dist.max[nextHigh].toNumber()
-        }
-      }
+      pendingRouteRange = { low: range.min, high: range.max }
+      exactRouteRange = { low: range.min, high: range.max }
+      widenedForRequest = null
+      applyRouteBoundsIfReady('liquidity-chart-selection')
       return
     }
+    replaceRoutePinWithChartSelection()
     pendingRouteRange = { low: range.min, high: range.max }
+    exactRouteRange = { low: range.min, high: range.max }
+    widenedForRequest = null
     applyRouteBoundsIfReady('liquidity-chart-selection')
   }
 )
@@ -4446,6 +4863,10 @@ const currentCurrencyDecimals = () =>
 // every keystroke — its `input` event, which fires per keystroke, instead carries the
 // freshly parsed value in `event.value`. Without this, typing into the field would sync
 // the currency side against the stale pre-edit amount until the field lost focus.
+// The balance a ratio sync may not exceed - none for a loaded side with unknown decimals
+// (#108 placeholder: its 0 is not a confirmed zero, and capping at it would wipe the amount).
+const ratioSyncCap = (balance: number, known: boolean): BigNumber =>
+  state.balancesLoaded && !known ? new BigNumber(Infinity) : new BigNumber(balance)
 const syncCurrencyFromAsset = (sourceAssetAmount?: number) => {
   // The 'single' shape targets one specific on-chain bin, whose two sides must be
   // deposited in THAT bin's actual reserve ratio (singleRatioAssetBase/CurrencyBase,
@@ -4459,7 +4880,7 @@ const syncCurrencyFromAsset = (sourceAssetAmount?: number) => {
   if (!Number.isFinite(assetAmount)) return
   const desired = BigNumber.min(
     new BigNumber(assetAmount).multipliedBy(currencyPerAsset),
-    new BigNumber(state.balanceCurrency)
+    ratioSyncCap(state.balanceCurrency, state.balanceCurrencyKnown)
   )
   const rounded = desired.decimalPlaces(currentCurrencyDecimals(), BigNumber.ROUND_FLOOR).toNumber()
   if (
@@ -4485,7 +4906,7 @@ const syncAssetFromCurrency = (sourceCurrencyAmount?: number) => {
   if (!Number.isFinite(currencyAmount)) return
   const desired = BigNumber.min(
     new BigNumber(currencyAmount).dividedBy(currencyPerAsset),
-    new BigNumber(state.balanceAsset)
+    ratioSyncCap(state.balanceAsset, state.balanceAssetKnown)
   )
   const rounded = desired.decimalPlaces(currentAssetDecimals(), BigNumber.ROUND_FLOOR).toNumber()
   if (
@@ -4610,6 +5031,8 @@ if (typeof window !== 'undefined' && window.Cypress) {
         high: typeof high === 'number' ? high : activeRouteRange?.high
       }
       pendingRouteRange = { low, high }
+      exactRouteRange = { low, high }
+      widenedForRequest = null
       applyRouteBoundsIfReady('debug-force')
       void nextTick(() => applyRouteBoundsIfReady('debug-force'))
     }
@@ -4868,7 +5291,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositAssetAmount"
                   v-model="state.depositAssetAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceAsset : undefined"
+                  :max="assetBalanceReady ? state.balanceAsset : undefined"
                   :max-fraction-digits="store.state.pair.asset.decimals"
                   :step="1"
                   show-buttons
@@ -4907,7 +5330,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositCurrencyAmount"
                   v-model="state.depositCurrencyAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceCurrency : undefined"
+                  :max="currencyBalanceReady ? state.balanceCurrency : undefined"
                   :step="1"
                   :max-fraction-digits="store.state.pair.currency.decimals"
                   show-buttons
@@ -5021,7 +5444,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositAssetAmount"
                   v-model="state.depositAssetAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceAsset : undefined"
+                  :max="assetBalanceReady ? state.balanceAsset : undefined"
                   :max-fraction-digits="store.state.pair.asset.decimals"
                   :step="1"
                   show-buttons
@@ -5060,7 +5483,7 @@ if (typeof window !== 'undefined' && window.Cypress) {
                   inputId="depositCurrencyAmount"
                   v-model="state.depositCurrencyAmount"
                   :min="0"
-                  :max="balancesReady ? state.balanceCurrency : undefined"
+                  :max="currencyBalanceReady ? state.balanceCurrency : undefined"
                   :step="1"
                   :max-fraction-digits="store.state.pair.currency.decimals"
                   show-buttons

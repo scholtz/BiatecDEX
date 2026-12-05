@@ -1,15 +1,11 @@
 <script setup lang="ts">
+import { poolLinkShape } from '@/scripts/clamm/poolLinkShape'
 import Card from 'primevue/card'
 import { useAppStore } from '@/stores/app'
 import { useToast } from 'primevue/usetoast'
 import { useI18n } from 'vue-i18n'
 
-import {
-  BiatecClammPoolClient,
-  getPools,
-  suggestTickTypeForRange,
-  type FullConfig
-} from 'biatec-concentrated-liquidity-amm'
+import { BiatecClammPoolClient, getPools, type FullConfig } from 'biatec-concentrated-liquidity-amm'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useNetwork } from '@txnlab/use-wallet-vue'
 import getAlgodClient from '@/scripts/algo/getAlgodClient'
@@ -248,15 +244,19 @@ const buildAddLiquidityLink = (pool: FullConfigWithAmmStatus): string => {
   const assetCode = assetFromStore ?? assetFromPool ?? pool.assetA.toString()
   const currencyCode = currencyFromStore ?? currencyFromPool ?? pool.assetB.toString()
   // Open a single-price position as a wall; open a real range as a movable, multi-bin
-  // "focused" position when a tick width fits it, so the user can slide the range and
-  // seed nearby bins too. Falls back to a single bin.
+  // "focused" position when the pool is a bin of a width's grid (so the bin shapes fund
+  // exactly it), else as a single bin that joins exactly this pool (#110: a legacy off-grid
+  // pool opened 'focused' was placed on grid bins and funded other pools).
   const low = Number(pool.min) / 1e9
   const high = Number(pool.max) / 1e9
-  const shape =
-    pool.min === pool.max ? 'wall' : suggestTickTypeForRange(low, high) ? 'focused' : 'single'
+  const decision = pool.min === pool.max ? ({ shape: 'wall' } as const) : poolLinkShape(low, high)
   const params = new URLSearchParams({
     lpFee: pool.fee.toString(),
-    shape,
+    shape: decision.shape,
+    // The width the decision was made for travels with the link, so Add Liquidity decides
+    // from the same input (a page width differing from it must not turn the link into bins
+    // of another grid).
+    ...(decision.shape === 'focused' ? { tick: decision.tickType } : {}),
     low: formatScaledDecimal(pool.min),
     high: formatScaledDecimal(pool.max)
   })

@@ -111,6 +111,24 @@ describe('createTradeApiBreaker', () => {
     expect(breaker.tryAcquire('a')).toBe(true)
   })
 
+  it('releaseProbe with an older probe identity does not free a newer probe', () => {
+    let now = 0
+    const breaker = createTradeApiBreaker({
+      cooldownMs: 30_000,
+      probeTimeoutMs: 50_000,
+      failureThreshold: 1,
+      now: () => now
+    })
+    breaker.recordFailure('a', '/api/pool')
+    now += 30_000
+    expect(breaker.acquire('a')).toBe('probe')
+    const stuck = breaker.currentProbe('a')
+    now += 50_000 // the first probe is stuck: a new one is admitted
+    expect(breaker.acquire('a')).toBe('probe')
+    breaker.releaseProbe('a', stuck)
+    expect(breaker.acquire('a')).toBe('blocked')
+  })
+
   it('needs one more failure when only one endpoint keeps failing', () => {
     const breaker = createTradeApiBreaker({ failureThreshold: 2, now: () => 0 })
     breaker.recordFailure('a', '/api/trade')
