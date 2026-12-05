@@ -43,6 +43,9 @@ const sorterBids = (a: IQuoteWithAmount, b: IQuoteWithAmount) => {
 const fetchData = async () => {
   try {
     state.fetchingQuotes = true
+    // Read before the awaits: the quotes below are scaled by THESE decimals, and a correction
+    // landing mid-fetch must not make a mis-scaled mid price look right.
+    const decimalsKnownAtStart = pairDecimalsKnown.value
     // One quoter per refresh: both sides share its router-outage memo (createDepthQuoter).
     const quote = createNetworkDepthQuoter(store.state.env)
     await Promise.allSettled([fetchBids(store.state, quote), fetchOffers(store.state, quote)])
@@ -51,7 +54,7 @@ const fetchData = async () => {
     const midAndRange = calculateMidAndRange(store.state)
     // With a side's decimals unknown (#108 placeholder) the mid price is mis-scaled: it is
     // kept for the depth only (shown as '—'), never copied into the order form or the title.
-    if (midAndRange && !pairDecimalsKnown.value) {
+    if (midAndRange && !(decimalsKnownAtStart && pairDecimalsKnown.value)) {
       state.midPrice = midAndRange.midPrice
       state.midRange = midAndRange.midRange
     } else if (midAndRange) {

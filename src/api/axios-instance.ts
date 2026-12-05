@@ -135,7 +135,9 @@ export const axiosInstance = <R = unknown>(config: AxiosRequestConfig) => {
   // `unknown`: a rejected request carries an untyped reason; it is passed on unchanged.
   return instance.request<R>(request).catch((error: unknown) => {
     // An AxiosError was settled by the response interceptor (failure, answer or release).
-    if (!axios.isAxiosError(error) && holder.origin !== null) {
+    // The release is identity-guarded (only this request's own probe), so it is also safe for
+    // an Axios error whose config the interceptor did not recognise (a cloned config).
+    if (holder.origin !== null && !(axios.isAxiosError(error) && error.response)) {
       tradeApiBreaker.releaseProbe(holder.origin, holder.probe)
     }
     throw error

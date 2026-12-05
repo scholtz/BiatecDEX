@@ -526,7 +526,8 @@ export const AssetsService = {
     if (
       asset1 &&
       asset2 &&
-      BigInt(asset1.assetId) === BigInt(asset2.assetId) &&
+      // Number: BigInt() throws on a malformed (non-integer) id, and this runs in a router guard.
+      Number(asset1.assetId) === Number(asset2.assetId) &&
       asset1.network === asset2.network
     ) {
       return { invert: false, asset: undefined, currency: undefined }
