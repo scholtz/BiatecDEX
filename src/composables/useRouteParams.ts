@@ -8,6 +8,8 @@ import type { IAsset } from '@/interface/IAsset'
 import { isSelfPair, setPairIfChanged, type StorePair } from '@/scripts/state/setPairIfChanged'
 import { fetchTradeAssets, isTradeApiConfigured } from '@/service/tradeApi'
 import { withTimeout } from '@/scripts/common/withTimeout'
+import { routeWritesSettled } from '@/scripts/state/routeQueryWriter'
+import { routerRedirectBreaker } from '@/router/redirectCircuitBreaker'
 
 // Background placeholder lookups in flight (one per asset, however often the route changes;
 // each lookup is bounded by fetchAlgodAssetParams' own deadline).
@@ -231,7 +233,19 @@ export function useRouteParams() {
     // that are never a self-pair: it cannot come back here (anti-freeze rule 1).
     if (isSelfPair(assetResolved ?? undefined, currencyResolved ?? undefined)) {
       const { assetCode, currencyCode } = store.state
-      if (router && route.name && assetCode && currencyCode && assetCode !== currencyCode) {
+      if (
+        router &&
+        route.name &&
+        assetCode &&
+        currencyCode &&
+        assetCode !== currencyCode &&
+        // Anti-freeze rule 1: the last line of defense for an automatic redirect.
+        routerRedirectBreaker.allowRedirect('self-pair-correction')
+      ) {
+        // The path changes (no query-only write): pending query writes of the shared writer
+        // land first, and the query is copied as it is then - never an older snapshot.
+        await routeWritesSettled()
+        if (runToken !== latestRunToken) return
         // A pool link (add-liquidity) names a pool of no pair the store holds: the pair page
         // instead, without the pool id and the pool's low/high.
         const poolLink = route.params.ammAppId !== undefined

@@ -255,7 +255,12 @@ const makeMenu = () => {
                   }
                 })
               } else {
-                router.push(`/${env}/${assetCode}/${currencyCode}`)
+                // By name: every route starts with /:lang, so a bare /<network>/<a>/<c> path
+                // matched no page.
+                router.push({
+                  name: 'tradeWithAssets',
+                  params: { lang: getCurrentLocale(), network: env, assetCode, currencyCode }
+                })
               }
             }
           }

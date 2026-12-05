@@ -48,9 +48,16 @@ const probeRequests = new WeakMap<object, number | null>()
 instance.interceptors.request.use(async (cfg) => {
   const url = urlOf(cfg)
   const origin = url?.origin ?? null
+  // A reporter that just failed is skipped for a cooldown, so callers reach their
+  // on-chain fallback at once instead of each waiting for its own timeout - checked before
+  // the token, which costs an algod round trip (peek: no probe slot is claimed yet).
+  if (origin && tradeApiBreaker.peek(origin) === 'blocked') {
+    throw new TradeApiUnavailableError(origin)
+  }
   // Attach ARC-0014 Authorization automatically, unless the caller set one. BEFORE the
-  // breaker below: the token waits on algod (no deadline), and a half-open probe slot
-  // claimed first would be held - every other request failing fast - for that wait.
+  // probe slot is claimed below: the token waits on algod (no deadline), and a half-open
+  // probe slot claimed first would be held - every other request failing fast - for that
+  // wait.
   if (!cfg.headers.has('Authorization')) {
     try {
       // Not under the request deadline: the token depends only on algod (not on the
@@ -60,8 +67,7 @@ instance.interceptors.request.use(async (cfg) => {
       // ignore token failures; request proceeds unauthenticated
     }
   }
-  // A reporter that just failed is skipped for a cooldown, so callers reach their
-  // on-chain fallback at once instead of each waiting for its own timeout.
+  // The breaker may have changed during the token wait: ask again, now claiming the slot.
   if (origin) {
     const access = tradeApiBreaker.acquire(origin)
     if (access === 'blocked') throw new TradeApiUnavailableError(origin)

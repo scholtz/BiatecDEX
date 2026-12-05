@@ -170,4 +170,23 @@ describe('axiosInstance probe ownership and slow paths (#110)', () => {
     expect(acquire).toHaveBeenCalledTimes(1)
     acquire.mockRestore()
   })
+
+  // Review (#110): an open breaker fails fast BEFORE the token (an algod round trip with no
+  // deadline) - only the probe claim waits for it.
+  it('fails fast on an open breaker without waiting for the auth token', async () => {
+    const base = freshBase()
+    const failing = vi.fn((config: InternalAxiosRequestConfig) =>
+      Promise.reject(new AxiosError('Network Error', 'ERR_NETWORK', config))
+    )
+    await expect(axiosInstance({ url: `${base}/api/pool`, adapter: failing })).rejects.toThrow()
+    await expect(
+      axiosInstance({ url: `${base}/api/asset-stat`, adapter: failing })
+    ).rejects.toThrow()
+    getAuthToken.mockReset()
+    getAuthToken.mockReturnValue(new Promise<string>(() => undefined))
+    await expect(
+      axiosInstance({ url: `${base}/api/asset`, adapter: vi.fn(ok) })
+    ).rejects.toBeInstanceOf(TradeApiUnavailableError)
+    expect(getAuthToken).not.toHaveBeenCalled()
+  })
 })

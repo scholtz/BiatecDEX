@@ -310,13 +310,22 @@ test.describe('#110 routes settle without a redirect loop', () => {
   }
   const expectSettled = async (page: Page) => {
     // The page's own one-off query writes (lpFee, then the default tick width once the pool
-    // stats or their timeout resolve it) land within the first seconds; a loop never stops.
-    await page.waitForTimeout(8000)
-    const before = await page.evaluate(() => window.__navCount ?? 0)
-    await page.waitForTimeout(3000)
-    const after = await page.evaluate(() => window.__navCount ?? 0)
-    expect(after - before, 'history keeps changing - redirect loop').toBe(0)
-    expect(after, `router performed ${after} history updates`).toBeLessThan(15)
+    // stats or their timeout resolve it) can land late on a busy run; a loop never stops.
+    // Settled = 3 s without a history update, reached within 30 s, with a bounded total.
+    const count = () => page.evaluate(() => window.__navCount ?? 0)
+    const deadline = Date.now() + 30_000
+    let last = await count()
+    let quietSince = Date.now()
+    while (Date.now() - quietSince < 3000) {
+      expect(Date.now(), 'history kept changing for 30 s - redirect loop').toBeLessThan(deadline)
+      await page.waitForTimeout(500)
+      const now = await count()
+      if (now !== last) {
+        last = now
+        quietSince = Date.now()
+      }
+    }
+    expect(last, `router performed ${last} history updates`).toBeLessThan(15)
   }
 
   test('an alias code (USDC on mainnet) settles', async ({ page }) => {

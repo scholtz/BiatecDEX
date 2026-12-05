@@ -160,18 +160,15 @@ const selectedPair = computed<PairOption | null>({
 })
 
 const updateStoreAssetPair = (assetCode: string, currencyCode: string) => {
-  store.state.assetCode = assetCode
-  store.state.currencyCode = currencyCode
   const asset = AssetsService.getAsset(assetCode, store.state.env)
   const currency = AssetsService.getAsset(currencyCode, store.state.env)
-  // Through setPairIfChanged (anti-freeze rules 2 and 8), not an in-place swap watchers miss.
-  if (asset || currency) {
-    setPairIfChanged(store.state, {
-      ...store.state.pair,
-      ...(asset ? { asset } : {}),
-      ...(currency ? { currency } : {})
-    })
-  }
+  // Both sides or nothing (codes and pair always describe the same pair): a side not
+  // registered yet would leave a mixed new/old pair. Through setPairIfChanged (anti-freeze
+  // rules 2 and 8), not an in-place swap watchers miss.
+  if (!asset || !currency) return
+  store.state.assetCode = asset.code
+  store.state.currencyCode = currency.code
+  setPairIfChanged(store.state, { ...store.state.pair, asset, currency })
 }
 
 const navigateToAssetPair = (assetCode: string, currencyCode: string) => {

@@ -44,6 +44,8 @@ export interface TradeApiBreaker {
    * 'blocked' (fail fast).
    */
   acquire(key: string): 'pass' | 'probe' | 'blocked'
+  /** What `acquire` would answer now, WITHOUT claiming the probe slot. */
+  peek(key: string): 'pass' | 'probe' | 'blocked'
   /** Whether a request to `key` may be sent now (claims the probe slot when half-open). */
   tryAcquire(key: string): boolean
   recordSuccess(key: string): void
@@ -103,7 +105,7 @@ export const createTradeApiBreaker = (
   const now = options.now ?? (() => Date.now())
   const entries = new Map<string, BreakerEntry>()
 
-  const acquire = (key: string): 'pass' | 'probe' | 'blocked' => {
+  const peek = (key: string): 'pass' | 'probe' | 'blocked' => {
     const entry = entries.get(key)
     if (!entry || !tripped(entry)) return 'pass'
     const t = now()
@@ -113,12 +115,17 @@ export const createTradeApiBreaker = (
     if (entry.probeStartedAt !== null && t - entry.probeStartedAt < probeTimeoutMs) {
       return 'blocked'
     }
-    entry.probeStartedAt = t
     return 'probe'
+  }
+  const acquire = (key: string): 'pass' | 'probe' | 'blocked' => {
+    const access = peek(key)
+    if (access === 'probe') entries.get(key)!.probeStartedAt = now()
+    return access
   }
 
   return {
     acquire,
+    peek,
     tryAcquire(key) {
       return acquire(key) !== 'blocked'
     },
