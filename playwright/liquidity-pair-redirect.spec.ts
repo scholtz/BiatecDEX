@@ -97,7 +97,7 @@ test.describe('shared tick/fee route params survive routing', () => {
 
     const url = new URL(page.url())
     expect(url.pathname.toLowerCase()).toContain(`/liquidity/${TESTNET}/talgo/usdc`)
-    expect(url.searchParams.get('tick')).toBe('wide')
+    expect(url.searchParams.get('tick'), page.url()).toBe('wide')
     expect(url.searchParams.get('lpFee')).toBe('2000000')
 
     // tick/lpFee are two-way synced with the store: a broken sync would ping-pong here.
@@ -387,5 +387,23 @@ test.describe('#110 routes settle without a redirect loop', () => {
     await switchNetwork(page, 'Testnet', TESTNET)
     await expectSettled(page)
     expect(page.url()).not.toContain('/vote/')
+  })
+
+  test('a network switch from a pair page drops the price range', async ({ page }) => {
+    test.setTimeout(120_000)
+    await prepare(page, { bypassAuth: true, skipPriceFetch: true })
+    await countNavigations(page)
+    await page.goto(`/en/liquidity/${MAINNET}/vote/ALGO?tick=wide&low=0.001&high=0.002`, {
+      waitUntil: 'domcontentloaded'
+    })
+    await page.waitForTimeout(3000)
+    await switchNetwork(page, 'Testnet', TESTNET)
+    await expectSettled(page)
+    const url = new URL(page.url())
+    expect(url.pathname).toContain(`/liquidity/${TESTNET}/`)
+    // The range is the previous pair's, of the previous chain: a later fee or shape write
+    // would otherwise pin it on the new pair.
+    expect(url.searchParams.get('low'), page.url()).toBeNull()
+    expect(url.searchParams.get('high'), page.url()).toBeNull()
   })
 })

@@ -62,7 +62,7 @@ import getAlgodClient from '@/scripts/algo/getAlgodClient'
 import { resolveAssetDecimals } from '@/scripts/asset/resolveAssetDecimals'
 import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import algosdk from 'algosdk'
-import { AssetsService } from '@/service/AssetsService'
+import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { useAnimationFrameCoalescedRef } from '@/composables/useAnimationFrameCoalescedRef'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
@@ -365,13 +365,15 @@ const syncStorePairWithRoute = () => {
 
   const routeAsset = resolveAssetFromRouteCode(route.params.assetCode as string | undefined)
   const routeCurrency = resolveAssetFromRouteCode(route.params.currencyCode as string | undefined)
-  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes (#110). Also
-  // one resolved side equal to the pair's other side (the other route side not resolvable
-  // yet): the codes would name one asset twice while the pair says another.
+  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes (#110).
   if (isSelfPair(routeAsset, routeCurrency)) return
+  // A route side not registered yet (useRouteParams resolves it via algod): both sides or
+  // nothing - half the route with the previous pair's other side is a pair nobody picked,
+  // and the pool / depth / balance loaders would run for it (#110).
+  const named = (code: string | string[] | undefined) => typeof code === 'string' && code !== ''
   if (
-    !!routeAsset !== !!routeCurrency &&
-    isSelfPair(routeAsset ?? store.state.pair?.asset, routeCurrency ?? store.state.pair?.currency)
+    (named(route.params.assetCode) && !routeAsset) ||
+    (named(route.params.currencyCode) && !routeCurrency)
   ) {
     return
   }
@@ -2096,7 +2098,13 @@ const fetchData = async () => {
           currency: store.state.pair.currency.symbol
         })
 
-        if (store.state.price == 0) {
+        // The order form's price only from a pair whose decimals are known: a placeholder
+        // side's orderbook price is mis-scaled by orders of magnitude (as in MarketDepth).
+        if (
+          store.state.price == 0 &&
+          hasKnownDecimals(store.state.pair.asset) &&
+          hasKnownDecimals(store.state.pair.currency)
+        ) {
           store.state.price = state.midPrice
         }
 
@@ -2172,6 +2180,9 @@ watch(
     pendingRouteRange = null
     activeRouteRange = null
     exactRouteRange = null
+    // The previous pair's low/high are no request for this one: a later query change (fee,
+    // shape) must not re-apply them (#110). A link that brings its own range re-pins.
+    pinFromRouteQuery = false
     store.state.liquidityPriceRange = null
     store.state.liquidityGridWindow = null
     state.distribution = null

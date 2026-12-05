@@ -253,7 +253,7 @@ export function useRouteParams() {
         await routeWritesSettled()
         if (runToken !== latestRunToken) return
         // A pool link (add-liquidity) names a pool of no pair the store holds: the pair page
-        // instead, without the pool id and the pool's low/high.
+        // instead, without the pool id. Neither kind keeps low/high.
         const poolLink = route.params.ammAppId !== undefined
         const { ammAppId: _pool, ...params } = route.params
         const { low: _low, high: _high, ...query } = route.query
@@ -267,7 +267,8 @@ export function useRouteParams() {
             : {
                 name: route.name,
                 params: { ...route.params, assetCode, currencyCode },
-                query: route.query
+                // A price range belongs to the pair the link named, not to the corrected one.
+                query
               }
         )
       }

@@ -167,7 +167,10 @@ const updateStoreAssetPair = (assetCode: string, currencyCode: string) => {
   // rules 2 and 8), not an in-place swap watchers miss.
   if (!asset || !currency) return
   store.state.assetCode = asset.code
+  store.state.assetName = asset.name
   store.state.currencyCode = currency.code
+  store.state.currencyName = currency.name
+  store.state.currencySymbol = currency.symbol
   setPairIfChanged(store.state, { ...store.state.pair, asset, currency })
 }
 

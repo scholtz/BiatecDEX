@@ -6,6 +6,7 @@ import Menu from 'primevue/menu'
 import Badge from 'primevue/badge'
 import Logo from '../assets/projects/dex.svg?raw'
 import { isSelfPair, setPairIfChanged } from '@/scripts/state/setPairIfChanged'
+import { routeWritesSettled } from '@/scripts/state/routeQueryWriter'
 import { AssetsService } from '../service/AssetsService'
 import type { MenuItem } from 'primevue/menuitem'
 import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
@@ -235,8 +236,11 @@ const makeMenu = () => {
                 // A pool page names an app of the previous chain: go to the new network's pair
                 // page of the same kind instead (the pool id is another app, or none, there) -
                 // the trading screen from a pool swap, the liquidity page otherwise.
-                // The page settings in the query (?tick=, &lpFee=, ...) travel along; a pool's
-                // own low/high do not (they are the previous chain's pool bounds).
+                // The page settings in the query (?tick=, &lpFee=, ...) travel along - read once
+                // the query writer's pending writes landed, or this replace would cancel one
+                // and carry the older query. A price range (low/high) does not: it is the
+                // previous pair's, of the previous chain.
+                await routeWritesSettled()
                 const { low: _low, high: _high, ...query } = route.query
                 const target = route.params.ammAppId
                   ? {
@@ -253,7 +257,7 @@ const makeMenu = () => {
                         ...(route.params.assetCode ? { assetCode } : {}),
                         ...(route.params.currencyCode ? { currencyCode } : {})
                       },
-                      query: route.query
+                      query
                     }
                 const failure = await router.replace(target)
                 // A guard refused the page of the new network: the app follows the page that
