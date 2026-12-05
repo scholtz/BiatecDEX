@@ -40,7 +40,13 @@ const sorterOffers = (a: IQuoteWithAmount, b: IQuoteWithAmount) => {
 const sorterBids = (a: IQuoteWithAmount, b: IQuoteWithAmount) => {
   return a.baseAmount - b.baseAmount
 }
-const fetchData = async () => {
+// Only the latest refresh may write: a pair correction (decimals learned from algod) starts a
+// second one while the first is in flight, and an older answer scaled with the old decimals
+// must never land after a newer one.
+let fetchRun = 0
+/** Resolves true when this refresh's mid price is scaled right (decimals known throughout). */
+const fetchData = async (): Promise<boolean> => {
+  const run = ++fetchRun
   try {
     state.fetchingQuotes = true
     // Read before the awaits: the quotes below are scaled by THESE decimals, and a correction
@@ -49,6 +55,7 @@ const fetchData = async () => {
     // One quoter per refresh: both sides share its router-outage memo (createDepthQuoter).
     const quote = createNetworkDepthQuoter(store.state.env)
     await Promise.allSettled([fetchBids(store.state, quote), fetchOffers(store.state, quote)])
+    if (run !== fetchRun) return false
     state.fetchingQuotes = false
 
     const midAndRange = calculateMidAndRange(store.state)
@@ -72,8 +79,10 @@ const fetchData = async () => {
       if (store.state.price == 0) {
         store.state.price = state.midPrice
       }
+      return decimalsKnownAtStart
     }
   } catch (exc) {
+    if (run !== fetchRun) return false
     console.error(exc)
     toast.add({
       severity: 'error',
@@ -81,13 +90,13 @@ const fetchData = async () => {
       life: 5000
     })
   }
+  return false
 }
 
 onMounted(async () => {
   store.state.bids = {}
   store.state.offers = {}
-  await fetchData()
-  if (pairDecimalsKnown.value) store.state.price = state.midPrice
+  if (await fetchData()) store.state.price = state.midPrice
 })
 watch(
   () => store.state.pair,

@@ -88,13 +88,6 @@ const mapPoolToPairPool = (p: {
   }
 }
 
-/**
- * On-chain fallback only (#108): the reporter's asset catalog is what normally names the
- * pooled assets, so while it is down a pair whose asset this browser has never seen
- * would be missing from every selector (AssetInfo skips pairs with an unknown side).
- * Register those assets from algod - with their real decimals, never a guess - in the
- * background; selectors pick them up through AssetsService.customAssetsVersion.
- */
 // Ids algod could not describe are tried again (#110) - otherwise their pairs stayed out of
 // every selector until a reload. A few times, after the lookup's own 30 s back-off.
 export const UNKNOWN_ASSET_RETRY_MS = 31_000
@@ -103,6 +96,13 @@ export const UNKNOWN_ASSET_MAX_ATTEMPTS = 4
 // and an older chain stops at its next step - also when the runs overlap.
 const unknownAssetChain = new Map<string, number>()
 
+/**
+ * On-chain fallback only (#108): the reporter's asset catalog is what normally names the
+ * pooled assets, so while it is down a pair whose asset this browser has never seen
+ * would be missing from every selector (AssetInfo skips pairs with an unknown side).
+ * Register those assets from algod - with their real decimals, never a guess - in the
+ * background; selectors pick them up through AssetsService.customAssetsVersion.
+ */
 const registerUnknownPoolAssets = async (
   network: string,
   // Resolved on every attempt: a node changed meanwhile (Settings) is used by the retries.
