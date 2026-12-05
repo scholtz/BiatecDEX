@@ -47,7 +47,8 @@ export const isSamePair = (current: StorePair | undefined | null, next: StorePai
 export const isSelfPair = (asset?: IAsset, currency?: IAsset): boolean =>
   !!asset &&
   !!currency &&
-  BigInt(asset.assetId) === BigInt(currency.assetId) &&
+  // Number, like the rest of this file: BigInt() throws on a malformed (non-integer) id.
+  Number(asset.assetId) === Number(currency.assetId) &&
   asset.network === currency.network
 
 /**

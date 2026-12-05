@@ -1391,6 +1391,8 @@ const releaseRoutePriceRange = () => {
   activeRouteRange = null
   exactRouteRange = null
   pendingRouteRange = null
+  // No pin of the route is left: the flag must not claim one.
+  pinFromRouteQuery = false
   if (hadQuery) {
     updateRouteQuery({ low: undefined, high: undefined })
   }
