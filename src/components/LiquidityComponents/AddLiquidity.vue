@@ -2700,6 +2700,8 @@ const doLoadBalances = async (background: boolean) => {
     // Sync an outdated store pair with the codes - both sides in ONE write (anti-freeze rules
     // 2 and 8): side by side, a pair sharing an asset with the old one on the other side
     // formed a self-pair in between, which setPairIfChanged refuses, leaving a mixed pair.
+    // Intentionally nothing while one side is unresolved (an asa<id> still being registered):
+    // a half pair is a pair nobody picked; useRouteParams writes it once both sides exist.
     if (
       currentAsset &&
       currentCurrency &&

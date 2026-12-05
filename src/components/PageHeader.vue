@@ -295,7 +295,12 @@ const makeMenu = () => {
                 // route of another network never load again.
                 const routeNetwork = route.params.network as string | undefined
                 if (failure && routeNetwork && routeNetwork !== store.state.env) {
-                  store.setChain(routeNetwork as Parameters<typeof store.setChain>[0], previousNode)
+                  // The node goes back only with a switch that was made here: a drifted route's
+                  // network gets its own defaults, never the active network's algod.
+                  store.setChain(
+                    routeNetwork as Parameters<typeof store.setChain>[0],
+                    switched ? previousNode : undefined
+                  )
                 }
               } else {
                 // By name: every route starts with /:lang, so a bare /<network>/<a>/<c> path

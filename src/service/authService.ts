@@ -30,7 +30,9 @@ export function getSessionId(): string {
 // The ARC-76 session account depends only on the session id, and deriving it is expensive
 // (PBKDF2, ~1M rounds) - it ran for every trade reporter request (#110). Kept per session;
 // a failed derivation is not kept. (Only the account: the ARC-14 token itself depends on
-// the network's params and is still made per request.)
+// the network's params and is still made per request.) It is a throwaway key derived from
+// the random id already kept in localStorage - it signs only read-only API auth headers,
+// holds no funds and is no wallet key.
 let sessionAccount: { session: string; account: Promise<algosdk.Account> } | null = null
 
 export function getSessionAccount(session: string): Promise<algosdk.Account> {

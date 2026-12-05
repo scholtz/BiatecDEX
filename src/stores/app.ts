@@ -500,6 +500,7 @@ export const useAppStore = defineStore('app', () => {
         (rawCode(route?.params?.currencyCode) && !routeCurrency))
     if (
       routeSidePending &&
+      !networkChanged &&
       state.pair?.asset?.network === chain &&
       state.pair?.currency?.network === chain &&
       state.pair.asset.code === state.assetCode &&
