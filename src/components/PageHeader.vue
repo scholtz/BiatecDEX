@@ -9,7 +9,13 @@ import { isSelfPair, setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import { routeWritesSettled } from '@/scripts/state/routeQueryWriter'
 import { AssetsService } from '../service/AssetsService'
 import type { MenuItem } from 'primevue/menuitem'
-import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
+import {
+  isNavigationFailure,
+  NavigationFailureType,
+  useRoute,
+  useRouter,
+  type LocationQuery
+} from 'vue-router'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useToast } from 'primevue/usetoast'
 import { useI18n } from 'vue-i18n'
@@ -19,6 +25,12 @@ import { useLocalizedRoute } from '@/composables/useLocalizedRoute'
 const { isDark, toggleTheme } = useTheme()
 const router = useRouter()
 const route = useRoute()
+// A network switch keeps the page settings in the query (?tick=, &lpFee=, ...) but not a
+// price range: low/high are the previous pair's, of the previous chain.
+const withoutRange = (query: LocationQuery): LocationQuery => {
+  const { low: _low, high: _high, ...rest } = query
+  return rest
+}
 const store = useAppStore()
 const { authStore, logout } = useAVMAuthentication()
 
@@ -213,6 +225,13 @@ const makeMenu = () => {
             class: isActive ? 'active-network-item' : undefined,
             command: async () => {
               const switched = store.state.env !== chain
+              // The node in use before the switch: a refused switch goes back to it, not to
+              // the previous network's default node (a custom algod from Settings stays).
+              const previousNode = {
+                host: store.state.algodHost,
+                port: store.state.algodPort,
+                token: store.state.algodToken
+              }
               if (switched) {
                 store.setChain(chain)
               }
@@ -241,7 +260,7 @@ const makeMenu = () => {
                 // and carry the older query. A price range (low/high) does not: it is the
                 // previous pair's, of the previous chain.
                 await routeWritesSettled()
-                const { low: _low, high: _high, ...query } = route.query
+                const query = withoutRange(route.query)
                 const target = route.params.ammAppId
                   ? {
                       name:
@@ -259,16 +278,22 @@ const makeMenu = () => {
                       },
                       query
                     }
-                const failure = await router.replace(target)
-                // A guard refused the page of the new network: the app follows the page that
-                // stays (otherwise the store's network and the route's disagree for good).
+                // A later navigation of the old page (a query write landing after the wait
+                // above) cancels this one: one more try once it landed.
+                let failure = await router.replace(target)
+                if (isNavigationFailure(failure, NavigationFailureType.cancelled)) {
+                  await routeWritesSettled()
+                  if (route.params.network !== store.state.env) {
+                    failure = await router.replace({ ...target, query: withoutRange(route.query) })
+                  }
+                }
+                // Still on the old network's page (a guard refused the new one, or it was
+                // cancelled again): the app follows the page that stays - otherwise the
+                // store's network and the route's disagree for good, and the pages that skip a
+                // route of another network never load again.
                 const routeNetwork = route.params.network as string | undefined
-                if (
-                  isNavigationFailure(failure, NavigationFailureType.aborted) &&
-                  routeNetwork &&
-                  routeNetwork !== store.state.env
-                ) {
-                  store.setChain(routeNetwork as Parameters<typeof store.setChain>[0])
+                if (failure && routeNetwork && routeNetwork !== store.state.env) {
+                  store.setChain(routeNetwork as Parameters<typeof store.setChain>[0], previousNode)
                 }
               } else {
                 // By name: every route starts with /:lang, so a bare /<network>/<a>/<c> path

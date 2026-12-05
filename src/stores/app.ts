@@ -505,6 +505,14 @@ export const useAppStore = defineStore('app', () => {
       console.log('route side not registered yet, keeping the pair of this chain')
       return
     }
+    // The pair has to be rebuilt (another chain's): from kept codes or the network's defaults,
+    // never from half the route - its one side with a kept or default other side is a pair
+    // the link never named, and every pair loader would run for it until useRouteParams
+    // registers the other side and writes the real pair.
+    if (routeSidePending) {
+      routeAsset = undefined
+      routeCurrency = undefined
+    }
     // Codes that exist on this network are kept: setChain also runs for the network already
     // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
     // An asa<id> code is not kept across a network switch (an unrelated asset there).

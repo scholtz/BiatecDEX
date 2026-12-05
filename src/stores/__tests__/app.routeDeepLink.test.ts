@@ -104,4 +104,26 @@ describe('setChain applies the route of the chain it sets (#110)', () => {
     expect(store.state.pair).toBe(before)
     expect([store.state.assetCode, store.state.currencyCode]).toEqual(codes)
   })
+
+  // A deep link of another chain with one side not registered yet: the rebuilt pair is the
+  // network's own (kept codes / defaults), never the route's one side with a default.
+  it('never builds half a route pair while the other side is pending', async () => {
+    const { useAppStore } = await import('@/stores/app')
+    setActivePinia(createPinia())
+    const store = useAppStore()
+    Object.assign(routeParams, {
+      network: 'testnet-v1.0',
+      assetCode: 'asa999999997',
+      currencyCode: 'USDC'
+    })
+    store.setChain('testnet-v1.0')
+    expect(store.state.pair.asset.network).toBe('testnet-v1.0')
+    expect(store.state.pair.currency.network).toBe('testnet-v1.0')
+    const withDefaults = [store.state.pair.asset.code, store.state.pair.currency.code]
+    for (const key of Object.keys(routeParams)) delete routeParams[key]
+    setActivePinia(createPinia())
+    const plain = useAppStore()
+    plain.setChain('testnet-v1.0')
+    expect(withDefaults).toEqual([plain.state.pair.asset.code, plain.state.pair.currency.code])
+  })
 })
