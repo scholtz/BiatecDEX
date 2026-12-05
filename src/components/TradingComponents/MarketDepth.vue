@@ -96,7 +96,12 @@ const fetchData = async (): Promise<boolean> => {
 onMounted(async () => {
   store.state.bids = {}
   store.state.offers = {}
-  if (await fetchData()) store.state.price = state.midPrice
+  const trusted = await fetchData()
+  // A mid price scaled with known decimals goes to the order form; an empty book resets the
+  // price (the previous pair's must not stay); a mis-scaled one (placeholder decimals) is
+  // left out.
+  if (trusted) store.state.price = state.midPrice
+  else if (state.midPrice === 0) store.state.price = 0
 })
 watch(
   () => store.state.pair,

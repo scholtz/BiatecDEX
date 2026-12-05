@@ -180,6 +180,12 @@ the tab. Every change must respect these rules:
    writes when the pair differs semantically. A fresh-but-identical object is a
    reactive change: it re-fires every watcher of that object across all mounted
    components. Apply the same compare-before-write pattern to any new shared state.
+   A self-pair (`isSelfPair`: the same asset on both sides, e.g. an alias and the code
+   it names - USDC/USD on mainnet) is refused by `setPairIfChanged` and
+   `AssetsService.selectPrimaryAsset` (no sides): write both sides of a pair in ONE call
+   (or neither), keep `assetCode`/`currencyCode` equal to the pair's sides, and let a route
+   naming a not-yet-registered side keep the current pair until `useRouteParams` resolves
+   both. The URL is put back on the shown pair once (breaker-guarded, without low/high).
 3. **Watchers must not unconditionally write state they (transitively) watch.**
    Guard writes with equality checks or `isApplying*`-style re-entrancy flags (see
    AddLiquidity's `isApplyingRouteRange` / `isSyncingSingleSlider`), and make sure
@@ -1388,7 +1394,9 @@ connections, answers 5xx, or answers empty (#108). The reporter only accelerates
   different endpoints, or three of one (`isTradeApiOutage`: no answer, timeout, 502/503/504 - not 404/429/500, which a
   running reporter answers; failures older than the cooldown expire) open it for 30 s - the policy and its accepted
   trade-offs are written at `tripped`, change them deliberately; meanwhile requests fail at once with `TradeApiUnavailableError` (never counted as a failure); then one
-  probe (slot held 50 s) decides, and any HTTP answer closes it. Callers must treat any throw as "fall back", not
+  probe (slot held 50 s) decides, and any HTTP answer closes it. `peek` is the read-only
+  fast-fail check made before the ARC-14 token is fetched, `acquire` (peek + claim of the probe slot) runs after it,
+  and `releaseProbe` (identity-guarded) frees the slot when a request ends without an answer. Callers must treat any throw as "fall back", not
   only `isTradeApiConfigured() === false`.
 - Fallbacks never register an asset with guessed decimals: `scripts/algo/algodAssetParams.ts`
   (`fetchAlgodAssetParams`, bounded concurrency, unknown params left out) supplies name/unit/decimals in

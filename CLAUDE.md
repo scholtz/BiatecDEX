@@ -318,7 +318,11 @@ recursive-update detection does not exist:
    Always go through `setPairIfChanged` (`src/scripts/state/setPairIfChanged.ts`): a
    fresh-but-identical object is a reactive change and re-fires every watcher, feeding
    cross-component cascades. Same principle for any new shared state: compare before
-   writing; no-op syncs must not touch the store.
+   writing; no-op syncs must not touch the store. A self-pair (`isSelfPair`: the same
+   asset on both sides - an alias and the code it names, USDC/USD on mainnet) is refused by
+   `setPairIfChanged` and `selectPrimaryAsset`; write both sides of a pair in ONE call (or
+   neither) and keep `assetCode`/`currencyCode` equal to the pair's sides. A route naming a
+   side not registered yet leaves the pair as it is until `useRouteParams` resolves both.
 3. **Watchers must not unconditionally write state they (transitively) watch.** Guard
    with equality checks or `isApplying*`-style flags, and prove the write converges
    (each pass must produce the same value the next pass reads).
@@ -450,7 +454,7 @@ production, otherwise the Biatec chart shows the asset's USD price. A USD-stable
 Trading must work while AVMTradeReporter hangs / refuses / 5xx / answers empty. `api/axios-instance.ts` puts a
 deadline on every reporter request (12 s, pool list / asset-stat 30 s; not the ARC-14 token - algod only) and a per-network circuit
 breaker (`service/tradeApiHealth.ts`: 2 consecutive no-answer/timeout/502-504 failures of different endpoints -> 30 s fast-fail with
-`TradeApiUnavailableError`, then one probe; any HTTP answer closes it). Fall back on ANY
+`TradeApiUnavailableError`, then one probe; any HTTP answer closes it; `peek` decides the fast-fail before the ARC-14 token is fetched, `acquire` claims the probe slot after it, `releaseProbe` frees it when the request ends without an answer). Fall back on ANY
 throw, not only when `isTradeApiConfigured` is false. Fallbacks take asset params from algod
 (`scripts/algo/algodAssetParams.ts`) and never register guessed decimals (`decimalsUnknown` entries get replaced).
 Custom assets are stored per network (`asa<id>@<network>`); signing sites resolve a `decimalsUnknown` side via

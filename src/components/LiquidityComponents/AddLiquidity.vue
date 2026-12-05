@@ -1566,7 +1566,11 @@ const applyPoolRangeShape = (low: number, high: number) => {
   // 'focused' only when the pool is a bin of that width's grid; an off-grid pool can only be
   // joined exactly in 'single' (#110, see poolLinkShape).
   const decision = poolLinkShape(low, high, routeTick ?? undefined)
-  if (decision.shape === 'focused') {
+  const binShape = rawShape === 'focused' || rawShape === 'spread' || rawShape === 'equal'
+  const linkShape = rawShape === linkShapeAtArrival
+  // The width follows the pool only when a bin shape ends up applied: a link asking for
+  // 'single' / 'wall' keeps the page's width (no grid rebuild for a shape that ignores it).
+  if (decision.shape === 'focused' && (!explicitShape || binShape)) {
     const precision = precisionForTickType(decision.tickType)
     // The range this link opens fixes the width; late stats must not move it.
     precisionIsProvisional = false
@@ -1581,9 +1585,12 @@ const applyPoolRangeShape = (low: number, high: number) => {
   // would fund other pools - so 'single' wins over a bin shape in the link. (The current link
   // builder only says 'focused' for a one-bin pool, with that width as ?tick=.)
   // Only the shape the LINK arrived with is corrected - never one the user picked meanwhile.
-  const binShape = rawShape === 'focused' || rawShape === 'spread' || rawShape === 'equal'
-  const linkShape = rawShape === linkShapeAtArrival
-  if (!explicitShape || (binShape && linkShape && decision.shape === 'single')) {
+  // ...and so does a single-price pool (low === high): a bin shape would put a degenerate
+  // range into the bin placement.
+  if (
+    !explicitShape ||
+    (binShape && linkShape && (decision.shape === 'single' || decision.shape === 'wall'))
+  ) {
     // The link's own shape was corrected: the route query still saying it (the shape
     // watcher's write is async) must not restore it (see applyRouteOverrides).
     if (explicitShape && decision.shape !== rawShape) linkShapeCorrected = true
