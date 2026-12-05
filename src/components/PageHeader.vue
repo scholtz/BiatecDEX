@@ -8,7 +8,7 @@ import Logo from '../assets/projects/dex.svg?raw'
 import { isSelfPair, setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import { AssetsService } from '../service/AssetsService'
 import type { MenuItem } from 'primevue/menuitem'
-import { useRoute, useRouter } from 'vue-router'
+import { isNavigationFailure, NavigationFailureType, useRoute, useRouter } from 'vue-router'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useToast } from 'primevue/usetoast'
 import { useI18n } from 'vue-i18n'
@@ -64,8 +64,10 @@ watch(
 // pair, and never codes that disagree with the pair). A side not registered yet is left to
 // useRouteParams, which registers it and writes the pair then.
 const syncPairFromRoute = () => {
-  // Prefer the route's own :network param (present on trade/liquidity routes) over
-  // store.state.env, which may not have been switched to the routed network yet.
+  // A route of another network than the active one: its pair is applied by useRouteParams
+  // AFTER it switched the network (setChain) - written now, the store would hold another
+  // chain's pair, which every pair watcher would load with this network's clients.
+  if (route.params.network && route.params.network !== store.state.env) return
   const network = (route.params.network as string) || store.state.env
   const asset = AssetsService.getAsset(route.params.assetCode as string, network)
   const currency = AssetsService.getAsset(route.params.currencyCode as string, network)
@@ -233,27 +235,37 @@ const makeMenu = () => {
                 // A pool page names an app of the previous chain: go to the new network's pair
                 // page of the same kind instead (the pool id is another app, or none, there) -
                 // the trading screen from a pool swap, the liquidity page otherwise.
-                if (route.params.ammAppId) {
-                  router.replace({
-                    name: route.name === 'pool-swap' ? 'tradeWithAssets' : 'liquidity-with-assets',
-                    params: {
-                      lang: route.params.lang,
-                      network: env,
-                      assetCode,
-                      currencyCode
+                // The page settings in the query (?tick=, &lpFee=, ...) travel along; a pool's
+                // own low/high do not (they are the previous chain's pool bounds).
+                const { low: _low, high: _high, ...query } = route.query
+                const target = route.params.ammAppId
+                  ? {
+                      name:
+                        route.name === 'pool-swap' ? 'tradeWithAssets' : 'liquidity-with-assets',
+                      params: { lang: route.params.lang, network: env, assetCode, currencyCode },
+                      query
                     }
-                  })
-                  return
+                  : {
+                      name: route.name as string,
+                      params: {
+                        ...route.params,
+                        network: env,
+                        ...(route.params.assetCode ? { assetCode } : {}),
+                        ...(route.params.currencyCode ? { currencyCode } : {})
+                      },
+                      query: route.query
+                    }
+                const failure = await router.replace(target)
+                // A guard refused the page of the new network: the app follows the page that
+                // stays (otherwise the store's network and the route's disagree for good).
+                const routeNetwork = route.params.network as string | undefined
+                if (
+                  isNavigationFailure(failure, NavigationFailureType.aborted) &&
+                  routeNetwork &&
+                  routeNetwork !== store.state.env
+                ) {
+                  store.setChain(routeNetwork as Parameters<typeof store.setChain>[0])
                 }
-                router.replace({
-                  name: route.name as string,
-                  params: {
-                    ...route.params,
-                    network: env,
-                    ...(route.params.assetCode ? { assetCode } : {}),
-                    ...(route.params.currencyCode ? { currencyCode } : {})
-                  }
-                })
               } else {
                 // By name: every route starts with /:lang, so a bare /<network>/<a>/<c> path
                 // matched no page.

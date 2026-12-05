@@ -486,6 +486,25 @@ export const useAppStore = defineStore('app', () => {
       routeAsset = undefined
       routeCurrency = undefined
     }
+    // A route of this chain naming a side not registered yet (useRouteParams resolves it via
+    // a placeholder): the pair already selected on this chain stays as it is - a kept code
+    // or a default in its place would move the pair away from the link, for the route to
+    // move it back (#110).
+    const rawCode = (raw: string | string[] | undefined) => typeof raw === 'string' && raw !== ''
+    const routeSidePending =
+      routeUsable &&
+      ((rawCode(route?.params?.assetCode) && !routeAsset) ||
+        (rawCode(route?.params?.currencyCode) && !routeCurrency))
+    if (
+      routeSidePending &&
+      state.pair?.asset?.network === chain &&
+      state.pair?.currency?.network === chain &&
+      state.pair.asset.code === state.assetCode &&
+      state.pair.currency.code === state.currencyCode
+    ) {
+      console.log('route side not registered yet, keeping the pair of this chain')
+      return
+    }
     // Codes that exist on this network are kept: setChain also runs for the network already
     // active (presets, App.vue on every sign-in), and must not move the selected pair (#110).
     // An asa<id> code is not kept across a network switch (an unrelated asset there).

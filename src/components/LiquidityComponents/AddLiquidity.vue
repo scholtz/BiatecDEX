@@ -365,8 +365,16 @@ const syncStorePairWithRoute = () => {
 
   const routeAsset = resolveAssetFromRouteCode(route.params.assetCode as string | undefined)
   const routeCurrency = resolveAssetFromRouteCode(route.params.currencyCode as string | undefined)
-  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes (#110).
+  // An alias and the code it names (USDC/USD) are one asset: no pair, no codes (#110). Also
+  // one resolved side equal to the pair's other side (the other route side not resolvable
+  // yet): the codes would name one asset twice while the pair says another.
   if (isSelfPair(routeAsset, routeCurrency)) return
+  if (
+    !!routeAsset !== !!routeCurrency &&
+    isSelfPair(routeAsset ?? store.state.pair?.asset, routeCurrency ?? store.state.pair?.currency)
+  ) {
+    return
+  }
 
   if (routeAsset && store.state.assetCode !== routeAsset.code) {
     store.state.assetCode = routeAsset.code
@@ -2184,12 +2192,14 @@ watch(
   }
 )
 // checkLoad (pool list, pool pin) skips a route of another network - the header's switch
-// whose navigation has not landed yet. Once the route reaches the active network, it runs
-// again, or the form would keep the previous network's pools (#110).
+// whose navigation has not landed yet. Once route and active network agree again - the
+// route landing, or the network following back a refused navigation - it runs again, or the
+// form would keep the previous network's pools (#110).
 watch(
-  () => route.params.network,
-  (network, previous) => {
-    if (state.e2eLocked || network === previous || network !== store.state.env) return
+  () => [route.params.network, store.state.env] as const,
+  ([network, env], [previousNetwork, previousEnv]) => {
+    if (state.e2eLocked || network !== env) return
+    if (network === previousNetwork && env === previousEnv) return
     void checkLoad()
   }
 )

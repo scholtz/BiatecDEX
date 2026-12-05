@@ -86,4 +86,22 @@ describe('setChain applies the route of the chain it sets (#110)', () => {
     expect(store.state.pair.asset.code).toBe(store.state.assetCode)
     expect(store.state.pair.currency.code).toBe(store.state.currencyCode)
   })
+
+  // A route side not registered yet (sign-in re-running setChain on the active network):
+  // the pair already selected on this chain is not swapped for a kept code or a default.
+  it('keeps the pair of this chain while a route side is not registered yet', async () => {
+    const { useAppStore } = await import('@/stores/app')
+    setActivePinia(createPinia())
+    const store = useAppStore()
+    const before = store.state.pair
+    const codes = [store.state.assetCode, store.state.currencyCode]
+    Object.assign(routeParams, {
+      network: 'mainnet-v1.0',
+      assetCode: 'asa999999998',
+      currencyCode: 'ALGO'
+    })
+    store.setChain('mainnet-v1.0')
+    expect(store.state.pair).toBe(before)
+    expect([store.state.assetCode, store.state.currencyCode]).toEqual(codes)
+  })
 })
