@@ -239,7 +239,12 @@ export function useRouteParams() {
     // that are never a self-pair: it cannot come back here (anti-freeze rule 1).
     if (isSelfPair(assetResolved ?? undefined, currencyResolved ?? undefined)) {
       const { assetCode, currencyCode } = store.state
+      // Codes of this network only: during a switch they may still name the previous one's.
+      const codesOfNetwork =
+        AssetsService.getAsset(assetCode, network)?.network === network &&
+        AssetsService.getAsset(currencyCode, network)?.network === network
       if (
+        codesOfNetwork &&
         router &&
         route.name &&
         assetCode &&
@@ -271,6 +276,10 @@ export function useRouteParams() {
                 query
               }
         )
+      } else {
+        // Not correctable now (no router, codes of another network, breaker tripped): the page
+        // shows the store's pair while the URL names the self-pair - say so.
+        console.warn('route names one asset on both sides, URL left as it is', route.fullPath)
       }
       return
     }

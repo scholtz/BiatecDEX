@@ -241,6 +241,9 @@ export const useAppStore = defineStore('app', () => {
   // scope: there useRoute() had no app to inject from and returned undefined, so setChain
   // never saw the route's pair (#110).
   const route = useRoute()
+  // main.ts installs the router before anything reads the store; a store created earlier
+  // would never see a route, so a deep link's pair would silently be lost.
+  if (!route) console.warn('app store created before the router: setChain cannot read the route')
   let lastTheme = localStorage.getItem('lastTheme')
   if (!lastTheme) lastTheme = 'lara-dark-teal'
   // Nested defaults copied: components mutate pair / arrays in place, which must never

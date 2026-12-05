@@ -248,10 +248,12 @@ const makeMenu = () => {
                 await nextTick()
               }
               if (route.name && route.params) {
-                // The network already active: the page stays exactly as it is (the store codes
-                // can lag behind the route while useRouteParams still resolves an asa<id>
-                // code, so writing them back would jump to the previous pair).
-                if (!switched) return
+                // The network already active and the page of it: the page stays exactly as it is
+                // (the store codes can lag behind the route while useRouteParams still
+                // resolves an asa<id> code, so writing them back would jump to the previous
+                // pair). A page of ANOTHER network (a refused / cancelled navigation, history)
+                // is put back on the active one - the pages skip a route of another network.
+                if (!switched && (!route.params.network || route.params.network === env)) return
                 // A pool page names an app of the previous chain: go to the new network's pair
                 // page of the same kind instead (the pool id is another app, or none, there) -
                 // the trading screen from a pool swap, the liquidity page otherwise.

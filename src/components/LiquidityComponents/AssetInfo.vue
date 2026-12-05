@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { setPairIfChanged } from '@/scripts/state/setPairIfChanged'
+import { isSelfPair, setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import Button from 'primevue/button'
 import Card from 'primevue/card'
 import Select from 'primevue/select'
@@ -165,7 +165,8 @@ const updateStoreAssetPair = (assetCode: string, currencyCode: string) => {
   // Both sides or nothing (codes and pair always describe the same pair): a side not
   // registered yet would leave a mixed new/old pair. Through setPairIfChanged (anti-freeze
   // rules 2 and 8), not an in-place swap watchers miss.
-  if (!asset || !currency) return
+  // ...and never one asset twice (setPairIfChanged refuses it, the codes would then disagree).
+  if (!asset || !currency || isSelfPair(asset, currency)) return
   store.state.assetCode = asset.code
   store.state.assetName = asset.name
   store.state.currencyCode = currency.code
