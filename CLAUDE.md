@@ -127,7 +127,9 @@ placed where it is applied (`applyRouteBoundsIfReady`: on the funded grid bins i
 'single'/'wall', exact request kept in `exactRouteRange`) and the snap never moves it. Otherwise an off-grid
 pin and the snap overwrite each other for ever - a frozen tab. `setSliderAndTick`'s no-distribution branch
 must not fight a pin either (every 'single'-shape `low`/`high` link froze) -
-`playwright/add-liquidity-offgrid-pin.spec.ts`.
+`playwright/add-liquidity-offgrid-pin.spec.ts`. The same loop froze FOLKS/VOTE in production for a signed-in
+user (dashboard -> pool `/add` without query, the pool's normal bin 0.006-0.007 pinned on the wide grid) -
+`playwright/liquidity-signed-in-fee-tick-switch.spec.ts` (sign in, switch fee and width in both panels).
 
 **Before touching price-range wiring in `AddLiquidity.vue`** (route query, the pool liquidity depth chart, or any new inbound sync), read copilot-instructions.md's "AddLiquidity.vue's route-pin state machine" and "Cross-panel sync" sections first — `pendingRouteRange`/`activeRouteRange`/`isApplyingRouteRange`/`applyRouteBoundsIfReady` are a specific, non-obvious mechanism, separate from the reactive-loop hazard above, and re-deriving it by reading the ~3400-line file is expensive. The pool liquidity depth chart (`components/LiquidityComponents/PoolsLiquidityChart.vue`, math in `scripts/clamm/poolTvlDistribution.ts`) and its store-based sync with this panel (`store.state.liquidityTickPrecision`/`liquidityPriceRange`) are documented there too.
 
