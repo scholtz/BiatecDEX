@@ -1202,7 +1202,12 @@ wiring instead of re-reading the whole file:
   lands on in the bin shapes (the funded bins) and keeps it exact in 'single' / 'wall'; the
   request's exact bounds are kept in `exactRouteRange` and re-applied on a shape change.
   `snapMin/MaxPriceToGrid` never move a pinned bound. An off-grid pin (0.02-0.022 on wide
-  ticks) otherwise ping-ponged with the snap for ever - a frozen tab.
+  ticks) otherwise ping-ponged with the snap for ever - a frozen tab. Production 1.2026.11.17 (before
+  #110) froze this way on FOLKS/VOTE for a signed-in user: the dashboard opens the most liquid pool's
+  `/add` (normal bin 0.006-0.007), the width became `wide` after sign-in and the `max-enforce` watcher
+  and the snap alternated 0.007 / 0.01. Regression: `playwright/liquidity-signed-in-fee-tick-switch.spec.ts`
+  (signs in on that pool, switches LP fee and width in the form and the depth chart, drags the chart;
+  a heartbeat fails on any main-thread stall, a dev build on Vue's recursion error).
 - Pool links (`scripts/clamm/poolLinkShape.ts`, used by MyLiquidity's link builder and by
   `applyPoolRangeShape` when the link names no `?shape=`): 'focused' only when the pool's bounds
   are boundaries of that width's grid, else 'single' (an off-grid legacy pool can only be
