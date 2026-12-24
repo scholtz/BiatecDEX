@@ -363,6 +363,14 @@ recursive-update detection does not exist:
    MyLiquidity.vue) and clear pair-scoped data as soon as the pair differs from what is loaded.
    Regression: `playwright/liquidity-pools-pair-switch.spec.ts`.
 
+## Branding (Biatec v2)
+
+Logos follow https://www.biatec.io/branding (agent rules: https://www.biatec.io/brand/ai-instructions.md). Use only the official v2
+files, copied unmodified: `src/assets/projects/dex-v2-color.svg` is the header badge (`.app-logo` in `PageHeader.vue`; always an
+`<img>`, never inlined, at least 120 px wide with 10 % of its height clear around it), phones below `sm` show `biatec-emblem.svg`
+(`.app-emblem`, a CSS mask filled with `--logo-color`) because the badge does not fit there, and `public/favicon.svg` is
+`dex-icon-v2-color.svg`, the source of every favicon PNG / ICO (`apple-touch-icon.png` is exported without the `rect`'s `rx`).
+
 ## Mobile layout
 
 Every number field must stay readable at every width (the Add Liquidity digits were squeezed to ~2 px on phones AND on tablets /

@@ -62,7 +62,7 @@ test.describe('Mainnet read-only walkthrough', () => {
 
         // App shell mounted = header logo is present. This is a strong
         // crash/blank-page indicator that works on every page.
-        await expect(page.locator('.svg-image').first()).toBeVisible({ timeout: 30_000 })
+        await expect(page.locator('.app-logo').first()).toBeVisible({ timeout: 30_000 })
 
         // The app footer community line is present on every page.
         await expect(page.locator('body')).toContainText(/biatec/i, { timeout: 30_000 })

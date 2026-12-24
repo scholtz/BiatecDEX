@@ -4,7 +4,7 @@ import { useAppStore } from '../stores/app'
 import Menubar from 'primevue/menubar'
 import Menu from 'primevue/menu'
 import Badge from 'primevue/badge'
-import Logo from '../assets/projects/dex.svg?raw'
+import logoUrl from '../assets/projects/dex-v2-color.svg'
 import { isSelfPair, setPairIfChanged } from '@/scripts/state/setPairIfChanged'
 import { routeWritesSettled } from '@/scripts/state/routeQueryWriter'
 import { AssetsService } from '../service/AssetsService'
@@ -550,7 +550,8 @@ watch(locale, (newLocale) => {
     <Menubar :model="items" class="app-menubar mb-2">
       <template #start>
         <RouterLink to="/" class="flex items-center">
-          <div class="svg-image" v-html="Logo"></div>
+          <img class="app-logo max-sm:hidden" :src="logoUrl" alt="Biatec DEX" />
+          <span class="app-emblem sm:hidden" role="img" aria-label="Biatec DEX"></span>
         </RouterLink>
       </template>
       <template #end>
@@ -752,14 +753,21 @@ watch(locale, (newLocale) => {
   border-color: var(--brand);
 }
 
-.svg-image {
-  display: flex;
-  align-items: center;
-  height: 2.1rem;
+/* Brand rules: the badge is never narrower than 120px and keeps 10% of its height clear around it.
+   Phones have no room for that, so they get the rider emblem instead. */
+.app-logo {
+  aspect-ratio: 499.3 / 180;
+  height: 48px;
   width: auto;
+  max-width: none;
+  margin: 5px;
 }
-.svg-image :deep(svg) {
-  height: 100%;
-  width: auto;
+.app-emblem {
+  aspect-ratio: 187 / 135.1;
+  height: 36px;
+  margin: 5px;
+  background: var(--logo-color);
+  -webkit-mask: url('../assets/projects/biatec-emblem.svg') center / contain no-repeat;
+  mask: url('../assets/projects/biatec-emblem.svg') center / contain no-repeat;
 }
 </style>
