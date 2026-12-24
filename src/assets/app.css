@@ -3,6 +3,32 @@
 @custom-variant dark (&:where(.p-dark, .p-dark *));
 @custom-variant light (&:where(.p-light, .p-light *));
 
+/* Tailwind's grays are the preset's violet-tinted neutrals (src/presets/biatecDex.ts). */
+@theme inline {
+  --color-gray-50: var(--p-surface-50);
+  --color-gray-100: var(--p-surface-100);
+  --color-gray-200: var(--p-surface-200);
+  --color-gray-300: var(--p-surface-300);
+  --color-gray-400: var(--p-surface-400);
+  --color-gray-500: var(--p-surface-500);
+  --color-gray-600: var(--p-surface-600);
+  --color-gray-700: var(--p-surface-700);
+  --color-gray-800: var(--p-surface-800);
+  --color-gray-900: var(--p-surface-900);
+  --color-gray-950: var(--p-surface-950);
+  --color-slate-50: var(--p-surface-50);
+  --color-slate-100: var(--p-surface-100);
+  --color-slate-200: var(--p-surface-200);
+  --color-slate-300: var(--p-surface-300);
+  --color-slate-400: var(--p-surface-400);
+  --color-slate-500: var(--p-surface-500);
+  --color-slate-600: var(--p-surface-600);
+  --color-slate-700: var(--p-surface-700);
+  --color-slate-800: var(--p-surface-800);
+  --color-slate-900: var(--p-surface-900);
+  --color-slate-950: var(--p-surface-950);
+}
+
 /* ===========================================================================
    Design tokens — single source of truth for the adaptive light/dark system.
    Light values live on :root, dark overrides on .p-dark (applied to <html>).
@@ -11,77 +37,75 @@
   color-scheme: light;
 
   /* Brand */
-  --brand: #0ea371;
-  --brand-strong: #0b8a60;
-  --brand-soft: rgba(14, 163, 113, 0.12);
-  /* Single-color logo: the Biatec DEX palette's Mid on light, Tint on dark */
-  --logo-color: #4a1fa8;
+  --brand: var(--p-primary-700);
+  --brand-strong: var(--p-primary-800);
+  --brand-soft: rgba(74, 31, 168, 0.1);
 
   /* Page + ambient background */
-  --page-bg: #eef2f6;
-  --ambient-1: #1f7a8c;
-  --ambient-2: #0f595e;
-  --ambient-3: #23b684;
-  --ambient-4: #2563eb;
+  /* --ambient-* must be hex: whatamesh parses them */
+  --page-bg: #f3effb;
+  --ambient-1: #cdb5ff;
+  --ambient-2: #eae0ff;
+  --ambient-3: #ac81fa;
+  --ambient-4: #d9c8ff;
   --ambient-opacity: 0.45;
 
   /* Surfaces (frosted, sit above ambient layer) */
   --surface-card: rgba(255, 255, 255, 0.82);
   --surface-panel: rgba(255, 255, 255, 0.66);
   --surface-inset: rgba(255, 255, 255, 0.5);
-  --surface-hover: rgba(15, 23, 42, 0.04);
-  --surface-border: rgba(15, 23, 42, 0.1);
-  --surface-border-strong: rgba(15, 23, 42, 0.16);
+  --surface-hover: rgba(31, 10, 77, 0.04);
+  --surface-border: rgba(31, 10, 77, 0.12);
+  --surface-border-strong: rgba(31, 10, 77, 0.2);
 
   /* Text */
-  --text: #0f172a;
-  --text-muted: #475569;
-  --text-subtle: #64748b;
+  --text: #1a142a;
+  --text-muted: #4f4669;
+  --text-subtle: #675e83;
   /* Legacy concrete names read by Chart.js setup in AddLiquidity */
-  --text-color: #0f172a;
-  --text-color-secondary: #475569;
+  --text-color: #1a142a;
+  --text-color-secondary: #4f4669;
 
   /* Status */
-  --pos: #15a05a;
+  --pos: #0f7a45;
   --neg: #e11d48;
 
   /* Shape + depth */
   --radius-sm: 0.5rem;
   --radius: 0.85rem;
   --radius-lg: 1.15rem;
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --shadow: 0 8px 24px -12px rgba(15, 23, 42, 0.25);
-  --shadow-lg: 0 24px 48px -20px rgba(15, 23, 42, 0.35);
+  --shadow-sm: 0 1px 2px rgba(31, 10, 77, 0.06);
+  --shadow: 0 8px 24px -12px rgba(31, 10, 77, 0.25);
+  --shadow-lg: 0 24px 48px -20px rgba(31, 10, 77, 0.35);
   --blur: 14px;
 }
 
 .p-dark {
   color-scheme: dark;
 
-  --brand: #2dd4a7;
-  --brand-strong: #14b88a;
-  --brand-soft: rgba(45, 212, 167, 0.14);
-  --logo-color: #d9c8ff;
+  --brand: var(--p-primary-200);
+  --brand-strong: var(--p-primary-300);
+  --brand-soft: rgba(217, 200, 255, 0.14);
 
-  --page-bg: #070b14;
-  --ambient-1: #0a3247;
-  --ambient-2: #07242c;
-  --ambient-3: #0d5c46;
-  --ambient-4: #16264a;
+  --page-bg: #0c0717;
+  --ambient-1: #1f0a4d;
+  --ambient-2: #110c1e;
+  --ambient-3: #4a1fa8;
+  --ambient-4: #2d116b;
   --ambient-opacity: 0.55;
 
-  --surface-card: rgba(17, 24, 39, 0.72);
-  --surface-panel: rgba(22, 30, 46, 0.6);
-  --surface-inset: rgba(15, 21, 34, 0.55);
+  --surface-card: rgba(26, 20, 42, 0.76);
+  --surface-panel: rgba(40, 32, 60, 0.6);
+  --surface-inset: rgba(17, 12, 30, 0.55);
   --surface-hover: rgba(255, 255, 255, 0.05);
-  --surface-border: rgba(148, 163, 184, 0.14);
-  --surface-border-strong: rgba(148, 163, 184, 0.24);
+  --surface-border: rgba(205, 181, 255, 0.16);
+  --surface-border-strong: rgba(205, 181, 255, 0.28);
 
-  --text: #e6edf6;
-  --text-muted: #9aa7ba;
-  --text-subtle: #6b7a90;
-  --text-color: #e6edf6;
-  --text-color-secondary: #9aa7ba;
+  --text: #f0edf7;
+  --text-muted: #b9b0cd;
+  --text-subtle: #a49bba;
+  --text-color: #f0edf7;
+  --text-color-secondary: #b9b0cd;
 
   --pos: #34d399;
   --neg: #fb7185;
@@ -217,12 +241,42 @@
 
 /* Table row hover effects */
 .p-datatable .p-datatable-tbody > tr:hover {
-  background-color: rgba(59, 130, 246, 0.05);
+  background-color: var(--brand-soft);
   transition: background-color 0.2s ease;
 }
 
-.dark .p-datatable .p-datatable-tbody > tr:hover {
-  background-color: rgba(59, 130, 246, 0.1);
+/* Embedded Biatec components: sign-in screen and AI chat (Shadow DOM; the host's variables win over `:host`). */
+.aa-root {
+  --aa-primary: var(--p-primary-color);
+  --aa-primary-hover: var(--p-primary-hover-color);
+  --aa-primary-contrast: var(--p-primary-contrast-color);
+  --aa-focus: var(--p-primary-color);
+  --aa-focus-ring: color-mix(in srgb, var(--p-primary-color) 30%, transparent);
+  --aa-surface: var(--p-content-background);
+  --aa-input-bg: var(--p-form-field-background);
+  --aa-border: var(--p-form-field-border-color);
+  --aa-secondary: var(--p-button-secondary-background);
+  --aa-secondary-hover: var(--p-button-secondary-hover-background);
+  --aa-secondary-text: var(--p-button-secondary-color);
+  --aa-dark-panel: rgba(31, 10, 77, 0.82);
+}
+/* The wallet panel is that dark violet in both themes. */
+.aa-root .aa-panel--wallets {
+  --aa-focus: var(--p-primary-200);
+}
+
+[data-biatec-chat-host] {
+  --color-brand-primary: var(--p-primary-color);
+  --color-brand-hover: var(--p-primary-hover-color);
+  --color-brand-pressed: var(--p-primary-active-color);
+  --color-brand-subtle: var(--brand-soft);
+  --color-brand-text: var(--p-primary-color);
+  --color-brand-on: var(--p-primary-contrast-color);
+  --color-border-focus: var(--p-primary-color);
+  --color-bg-primary: var(--page-bg);
+  --color-bg-secondary: var(--p-content-background);
+  --color-bg-elevated: var(--p-content-background);
+  --color-bg-interactive: var(--p-content-hover-background);
 }
 
 body {

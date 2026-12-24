@@ -8,12 +8,13 @@ import { Buffer } from 'buffer'
 import { useNetwork } from '@txnlab/use-wallet-vue'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useTheme } from '@/composables/useTheme'
+import { refreshAmbientGradient } from '@/scripts/theme/ambientGradient'
 import { useBiatecChat } from '@biatec/chat-widget'
 import { buildChatPageContext } from '@/scripts/chat/pageContext'
 window.Buffer = Buffer
 
 // Ensure the persisted light/dark preference is applied.
-useTheme()
+const { isDark } = useTheme()
 
 // Tell Biatec AI which pair/pool the user is looking at (route params only; cleared elsewhere).
 const route = useRoute()
@@ -21,6 +22,7 @@ const chatPageContext = () => buildChatPageContext(route.name, route.params)
 watch(chatPageContext, (context) => useBiatecChat().setPageContext(context))
 
 const gradient = new Gradient()
+watch(isDark, () => refreshAmbientGradient(gradient))
 onMounted(async () => {
   // Initial value here, not `immediate: true` (anti-freeze rule 7).
   useBiatecChat().setPageContext(chatPageContext())

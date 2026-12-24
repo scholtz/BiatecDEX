@@ -731,9 +731,9 @@ onUnmounted(() => {
               :rowClass="
                 (row) =>
                   row.isFrom
-                    ? 'bg-blue-50 dark:bg-blue-900/30'
+                    ? 'bg-primary-100! dark:bg-primary-700/45! shadow-[inset_4px_0_0_0_var(--p-primary-500)]'
                     : row.isTo
-                      ? 'bg-emerald-50 dark:bg-emerald-900/30'
+                      ? 'bg-primary-100! dark:bg-primary-700/20!'
                       : ''
               "
               sortMode="multiple"
@@ -761,7 +761,7 @@ onUnmounted(() => {
                       <span
                         class="font-medium"
                         :class="{
-                          'text-blue-600 dark:text-blue-300': data.isFrom
+                          'text-primary': data.isFrom
                         }"
                         >{{ data.assetName }}</span
                       >
@@ -771,7 +771,7 @@ onUnmounted(() => {
                           :href="`${getScanExplorerBaseUrl(store.state.env)}/asset/${data.assetId}`"
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
+                          class="text-primary hover:text-primary-emphasis underline"
                           v-tooltip.top="t('tooltips.tables.assetId')"
                           @click.stop
                         >

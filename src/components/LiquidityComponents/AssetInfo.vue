@@ -483,8 +483,8 @@ const load = async () => {
                   <span
                     :class="[
                       state.price.latestPrice > (state.price.period1NowVwap ?? 0)
-                        ? 'text-emerald-400'
-                        : 'text-rose-400',
+                        ? 'text-emerald-700 dark:text-emerald-400'
+                        : 'text-rose-700 dark:text-rose-400',
                       'flex items-center gap-1'
                     ]"
                   >
@@ -515,9 +515,9 @@ const load = async () => {
               :class="[
                 'font-semibold',
                 p.price - p.prevPrice > 0
-                  ? 'text-emerald-400'
+                  ? 'text-emerald-700 dark:text-emerald-400'
                   : p.price - p.prevPrice < 0
-                    ? 'text-rose-400'
+                    ? 'text-rose-700 dark:text-rose-400'
                     : 'text-neutral-400'
               ]"
             >
@@ -532,9 +532,9 @@ const load = async () => {
               v-if="p.prevPrice > 0"
               :class="[
                 p.price - p.prevPrice > 0
-                  ? 'text-emerald-400'
+                  ? 'text-emerald-700 dark:text-emerald-400'
                   : p.price - p.prevPrice < 0
-                    ? 'text-rose-400'
+                    ? 'text-rose-700 dark:text-rose-400'
                     : 'text-neutral-400',
                 'text-sm'
               ]"

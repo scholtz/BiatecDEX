@@ -176,7 +176,7 @@ onBeforeUnmount(() => {
             <Button
               size="small"
               variant="outlined"
-              severity="info"
+              severity="success"
               class="my-1 p-1 w-full text-right"
               style="justify-content: right"
               data-cy="depth-bid"
@@ -226,7 +226,7 @@ onBeforeUnmount(() => {
             <Button
               size="small"
               variant="outlined"
-              severity="info"
+              severity="danger"
               class="my-1 p-1"
               data-cy="depth-offer"
               @click="setOffer(offer)"

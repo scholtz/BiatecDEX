@@ -1289,7 +1289,12 @@ onUnmounted(() => {
               stripedRows
               responsiveLayout="scroll"
               class="border border-surface-200 dark:border-surface-700 rounded-lg overflow-hidden"
-              :rowClass="(row) => (row.isSelected ? 'bg-blue-50 dark:bg-blue-900/30' : '')"
+              :rowClass="
+                (row) =>
+                  row.isSelected
+                    ? 'bg-primary-100! dark:bg-primary-700/45! shadow-[inset_4px_0_0_0_var(--p-primary-500)]'
+                    : ''
+              "
               sortMode="multiple"
             >
               <template #empty>
@@ -1319,7 +1324,7 @@ onUnmounted(() => {
                           :href="`${getScanExplorerBaseUrl(store.state.env)}/asset/${data.assetId}`"
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
+                          class="text-primary hover:text-primary-emphasis underline"
                           v-tooltip.top="t('tooltips.tables.assetId')"
                           @click.stop
                         >
@@ -1383,7 +1388,9 @@ onUnmounted(() => {
                 <template #body="{ data }">
                   <span
                     class="text-right block"
-                    :class="{ 'text-gray-400': isMissingNumber(data.volume1dUsd) }"
+                    :class="{
+                      'text-gray-500 dark:text-gray-400': isMissingNumber(data.volume1dUsd)
+                    }"
                     >{{ formatOptionalUsd(data.volume1dUsd) }}</span
                   >
                 </template>
@@ -1405,7 +1412,7 @@ onUnmounted(() => {
                 <template #body="{ data }">
                   <span
                     class="text-right block"
-                    :class="{ 'text-gray-400': isMissingNumber(data.fee1dUsd) }"
+                    :class="{ 'text-gray-500 dark:text-gray-400': isMissingNumber(data.fee1dUsd) }"
                     >{{ formatOptionalUsd(data.fee1dUsd) }}</span
                   >
                 </template>
@@ -1427,7 +1434,9 @@ onUnmounted(() => {
                 <template #body="{ data }">
                   <span
                     class="text-right block"
-                    :class="{ 'text-gray-400': isMissingNumber(data.volume7dUsd) }"
+                    :class="{
+                      'text-gray-500 dark:text-gray-400': isMissingNumber(data.volume7dUsd)
+                    }"
                     >{{ formatOptionalUsd(data.volume7dUsd) }}</span
                   >
                 </template>
@@ -1449,7 +1458,7 @@ onUnmounted(() => {
                 <template #body="{ data }">
                   <span
                     class="text-right block"
-                    :class="{ 'text-gray-400': isMissingNumber(data.fee7dUsd) }"
+                    :class="{ 'text-gray-500 dark:text-gray-400': isMissingNumber(data.fee7dUsd) }"
                     >{{ formatOptionalUsd(data.fee7dUsd) }}</span
                   >
                 </template>
@@ -1471,7 +1480,7 @@ onUnmounted(() => {
                 <template #body="{ data }">
                   <span
                     class="text-right block"
-                    :class="{ 'text-gray-400': isMissingNumber(data.apr24h) }"
+                    :class="{ 'text-gray-500 dark:text-gray-400': isMissingNumber(data.apr24h) }"
                     >{{ formatPercent(data.apr24h) }}</span
                   >
                 </template>
@@ -1493,7 +1502,7 @@ onUnmounted(() => {
                 <template #body="{ data }">
                   <span
                     class="text-right block"
-                    :class="{ 'text-gray-400': isMissingNumber(data.apr7d) }"
+                    :class="{ 'text-gray-500 dark:text-gray-400': isMissingNumber(data.apr7d) }"
                     >{{ formatPercent(data.apr7d) }}</span
                   >
                 </template>
@@ -1538,7 +1547,6 @@ onUnmounted(() => {
                     <Button
                       icon="pi pi-plus-circle"
                       size="small"
-                      severity="success"
                       :title="t('views.liquidityProviderDashboard.actions.depositLiquidity')"
                       @click="onAddLiquidityForAsset(data.assetCode)"
                       :disabled="!selectedAssetCode || selectedAssetCode === data.assetCode"

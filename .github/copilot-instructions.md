@@ -1249,8 +1249,15 @@ wiring instead of re-reading the whole file:
 Logos follow https://www.biatec.io/branding (agent rules: https://www.biatec.io/brand/ai-instructions.md). Use only the official v2
 files, copied unmodified: `src/assets/projects/dex-v2-color.svg` is the header badge (`.app-logo` in `PageHeader.vue`; always an
 `<img>`, never inlined, at least 120 px wide with 10 % of its height clear around it), phones below `sm` show `biatec-emblem.svg`
-(`.app-emblem`, a CSS mask filled with `--logo-color`) because the badge does not fit there, and `public/favicon.svg` is
+(`.app-emblem`, a CSS mask filled with `--brand`) because the badge does not fit there, and `public/favicon.svg` is
 `dex-icon-v2-color.svg`, the source of every favicon PNG / ICO (`apple-touch-icon.png` is exported without the `rect`'s `rx`).
+
+Colors come from the DEX palette, defined once in `src/presets/biatecDex.ts` (PrimeVue preset): Mid `#4a1fa8` is the primary on light,
+Tint `#d9c8ff` on dark. `app.css` derives `--brand*`, Tailwind's gray / slate, the sign-in screen (`--aa-*`) and the AI chat
+(`--color-*`) from it. Use `text-primary`, `bg-primary-*` or `var(--brand)`, never a hard-coded blue / teal; green and red are for buy /
+sell, profit / loss and status only. A DataTable `rowClass` background needs `!` (PrimeVue's row background is unlayered). The dark
+class is `.p-dark` (`.dark` never matches). whatamesh reads its colors once: `scripts/theme/ambientGradient.ts` updates them on a
+theme switch, and `--ambient-*` must stay plain hex.
 
 ## Mobile layout (keep in sync with CLAUDE.md)
 
