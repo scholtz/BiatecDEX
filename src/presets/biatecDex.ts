@@ -28,7 +28,7 @@ export const dexSurface = {
   200: '#e2ddee',
   300: '#cbc4dc',
   400: '#a49bba',
-  500: '#6b6287',
+  500: '#675e83',
   600: '#4f4669',
   700: '#3a3152',
   800: '#28203c',
@@ -49,10 +49,35 @@ const BiatecDex = definePreset(Aura, {
     surface: dexSurface
   },
   components: {
+    inputgroup: {
+      addon: { color: 'light-dark({surface.500}, {surface.400})' }
+    },
     button: {
+      // Buy / sell: white labels need darker steps than Aura's 500 on light backgrounds.
+      root: {
+        success: {
+          background: 'light-dark({green.700}, {green.400})',
+          hoverBackground: 'light-dark({green.800}, {green.300})',
+          activeBackground: 'light-dark({green.900}, {green.200})',
+          borderColor: 'light-dark({green.700}, {green.400})',
+          hoverBorderColor: 'light-dark({green.800}, {green.300})',
+          activeBorderColor: 'light-dark({green.900}, {green.200})'
+        },
+        danger: {
+          background: 'light-dark({red.600}, {red.400})',
+          hoverBackground: 'light-dark({red.700}, {red.300})',
+          activeBackground: 'light-dark({red.800}, {red.200})',
+          borderColor: 'light-dark({red.600}, {red.400})',
+          hoverBorderColor: 'light-dark({red.700}, {red.300})',
+          activeBorderColor: 'light-dark({red.800}, {red.200})'
+        }
+      },
       outlined: {
         // The outline marks the selected tick width / LP fee; Aura's is barely visible in this palette.
-        primary: { borderColor: '{primary.500}' }
+        primary: { borderColor: '{primary.500}' },
+        // Small bid / offer prices in the market depth: Aura's 500 steps are too pale on white.
+        success: { color: 'light-dark({green.700}, {green.400})' },
+        danger: { color: 'light-dark({red.700}, {red.400})' }
       }
     }
   }

@@ -121,7 +121,7 @@ const isSelectedPool = (pool: FullConfigWithAmmStatus): boolean =>
 // `!`: PrimeVue's own row background is unlayered CSS and beats plain utilities.
 const rowClass = (pool: FullConfigWithAmmStatus): string => {
   if (isSelectedPool(pool)) {
-    return 'bg-primary-200! dark:bg-primary-700/45! shadow-[inset_4px_0_0_0_var(--p-primary-500)]'
+    return 'bg-primary-100! dark:bg-primary-700/45! shadow-[inset_4px_0_0_0_var(--p-primary-500)]'
   }
   // Without a range selected the fee tier alone is highlighted; with one, only the pools Add
   // Liquidity really funds are (a fee-only match would suggest they are affected too).
@@ -216,11 +216,11 @@ const optIn = (pool: FullConfigWithAmmStatus): OptInDisplay => {
   })
 }
 const OPT_IN_VISUALS: Record<OptInDisplay, { icon: string; color: string }> = {
-  optedIn: { icon: 'pi pi-check-circle', color: 'text-emerald-500' },
-  notOptedIn: { icon: 'pi pi-exclamation-circle', color: 'text-amber-500' },
-  signedOut: { icon: 'pi pi-minus-circle', color: 'text-surface-400' },
-  checking: { icon: 'pi pi-spin pi-spinner', color: 'text-surface-400' },
-  unavailable: { icon: 'pi pi-question-circle', color: 'text-surface-400' }
+  optedIn: { icon: 'pi pi-check-circle', color: 'text-emerald-700 dark:text-emerald-400' },
+  notOptedIn: { icon: 'pi pi-exclamation-circle', color: 'text-amber-700 dark:text-amber-400' },
+  signedOut: { icon: 'pi pi-minus-circle', color: 'text-surface-500 dark:text-surface-400' },
+  checking: { icon: 'pi pi-spin pi-spinner', color: 'text-surface-500 dark:text-surface-400' },
+  unavailable: { icon: 'pi pi-question-circle', color: 'text-surface-500 dark:text-surface-400' }
 }
 
 const formatScaledDecimal = (value: bigint): string => {

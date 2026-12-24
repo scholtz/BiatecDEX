@@ -1570,7 +1570,7 @@ watch(
                   <span v-else-if="data.currentPriceUsd !== null" class="text-right block">{{
                     formatUsd(data.currentPriceUsd)
                   }}</span>
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <!-- <Column field="vwap1dUsd" :header="t('views.allAssets.table.vwap1d')" sortable>
@@ -1581,7 +1581,7 @@ watch(
                   <span v-else-if="data.vwap1dUsd !== null" class="text-right block">{{
                     formatUsd(data.vwap1dUsd)
                   }}</span>
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <Column field="vwap7dUsd" :header="t('views.allAssets.table.vwap7d')" sortable>
@@ -1592,7 +1592,7 @@ watch(
                   <span v-else-if="data.vwap7dUsd !== null" class="text-right block">{{
                     formatUsd(data.vwap7dUsd)
                   }}</span>
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column> -->
               <Column
@@ -1618,7 +1618,7 @@ watch(
                   <span v-else-if="data.volume1dUsd !== null" class="text-right block">{{
                     formatUsd(data.volume1dUsd)
                   }}</span>
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <Column
@@ -1644,7 +1644,7 @@ watch(
                   <span v-else-if="data.fee1dUsd !== null" class="text-right block">{{
                     formatUsd(data.fee1dUsd)
                   }}</span>
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <Column
@@ -1670,7 +1670,7 @@ watch(
                   <span v-else-if="data.volume7dUsd !== null" class="text-right block">{{
                     formatUsd(data.volume7dUsd)
                   }}</span>
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <Column
@@ -1696,7 +1696,7 @@ watch(
                   <span v-else-if="data.fee7dUsd !== null" class="text-right block">{{
                     formatUsd(data.fee7dUsd)
                   }}</span>
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <Column
@@ -1724,7 +1724,7 @@ watch(
                     class="text-right block"
                     >{{ formatPercent(data.apr24h) }}</span
                   >
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <Column
@@ -1752,7 +1752,7 @@ watch(
                     class="text-right block"
                     >{{ formatPercent(data.apr7d) }}</span
                   >
-                  <span v-else class="text-gray-400 text-right block">N/A</span>
+                  <span v-else class="text-gray-500 dark:text-gray-400 text-right block">N/A</span>
                 </template>
               </Column>
               <Column v-if="isColumnVisible('actions')" headerClass="text-right">

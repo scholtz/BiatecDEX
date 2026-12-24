@@ -731,7 +731,7 @@ onUnmounted(() => {
               :rowClass="
                 (row) =>
                   row.isFrom
-                    ? 'bg-primary-200! dark:bg-primary-700/45!'
+                    ? 'bg-primary-100! dark:bg-primary-700/45! shadow-[inset_4px_0_0_0_var(--p-primary-500)]'
                     : row.isTo
                       ? 'bg-primary-100! dark:bg-primary-700/20!'
                       : ''

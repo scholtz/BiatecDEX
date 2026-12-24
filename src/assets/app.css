@@ -61,13 +61,13 @@
   /* Text */
   --text: #1a142a;
   --text-muted: #4f4669;
-  --text-subtle: #6b6287;
+  --text-subtle: #675e83;
   /* Legacy concrete names read by Chart.js setup in AddLiquidity */
   --text-color: #1a142a;
   --text-color-secondary: #4f4669;
 
   /* Status */
-  --pos: #15a05a;
+  --pos: #0f7a45;
   --neg: #e11d48;
 
   /* Shape + depth */
@@ -260,8 +260,8 @@
   --aa-secondary-text: var(--p-button-secondary-color);
   --aa-dark-panel: rgba(31, 10, 77, 0.82);
 }
-/* The wallet list sits on that dark panel in both themes. */
-.aa-root .aa-wallet {
+/* The wallet panel is that dark violet in both themes. */
+.aa-root .aa-panel--wallets {
   --aa-focus: var(--p-primary-200);
 }
 

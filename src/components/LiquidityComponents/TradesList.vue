@@ -554,9 +554,9 @@ const formattedTrades = computed<TradeRow[]>(() => {
 
     const priceClass =
       side === 'buy'
-        ? 'text-emerald-600 dark:text-emerald-400'
+        ? 'text-emerald-700 dark:text-emerald-400'
         : side === 'sell'
-          ? 'text-rose-600 dark:text-rose-400'
+          ? 'text-rose-700 dark:text-rose-400'
           : 'text-slate-500 dark:text-slate-300'
 
     return {

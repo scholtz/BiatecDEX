@@ -266,7 +266,9 @@ const isLocalnetActive = computed(
                   suffix=" BPS"
                   class="w-full"
                 />
-                <p class="text-xs text-gray-500 mt-1">Recommended: 10-50 BPS (0.1%-0.5%)</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+                  Recommended: 10-50 BPS (0.1%-0.5%)
+                </p>
               </div>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
