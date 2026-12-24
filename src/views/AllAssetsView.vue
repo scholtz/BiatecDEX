@@ -1485,7 +1485,7 @@ watch(
                           :href="`${getScanExplorerBaseUrl(store.state.env)}/asset/${data.assetId}`"
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
+                          class="text-primary hover:text-primary-emphasis underline"
                           v-tooltip.top="t('tooltips.tables.assetId')"
                           @click.stop
                         >
@@ -1769,7 +1769,7 @@ watch(
                       <Button
                         icon="pi pi-arrow-right-arrow-left"
                         size="large"
-                        severity="info"
+                        variant="outlined"
                         @click="onSwap(data.assetCode)"
                       />
                     </span>
@@ -1778,7 +1778,6 @@ watch(
                         <Button
                           icon="pi pi-plus-circle"
                           size="large"
-                          severity="success"
                           @click="onAddLiquidity(data.assetCode)"
                         />
                       </span>
@@ -1816,7 +1815,7 @@ watch(
 /* Hero photo + gradient. Light theme: bright London skyline, a white fade on the text side. */
 .landing-hero {
   /* Shown (with the text on it readable) until the photo has loaded or if it is missing. */
-  background-color: #e2e8f0;
+  background-color: #e2ddee;
   background-image:
     linear-gradient(
       90deg,
@@ -1916,13 +1915,13 @@ watch(
 <style>
 /* Dark theme: Manhattan at sunset under a dark fade (white text). */
 .p-dark .landing-hero {
-  background-color: #0f172a;
+  background-color: #1a142a;
   background-image:
     linear-gradient(
       90deg,
-      rgba(15, 23, 42, 0.78) 0%,
-      rgba(15, 23, 42, 0.38) 50%,
-      rgba(15, 23, 42, 0.1)
+      rgba(31, 10, 77, 0.78) 0%,
+      rgba(31, 10, 77, 0.38) 50%,
+      rgba(31, 10, 77, 0.1)
     ),
     url('/images/landing-hero.jpg');
   background-position: center 66%;

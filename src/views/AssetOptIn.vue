@@ -212,14 +212,12 @@ watch(
               <AuthenticateButton
                 v-if="!authStore.isAuthenticated"
                 icon="pi pi-lock"
-                severity="success"
                 :label="t('views.assetOptIn.errors.authenticate')"
                 data-cy="asset-opt-in-authenticate"
               />
               <Button
                 v-else
                 icon="pi pi-check"
-                severity="success"
                 :label="t('views.assetOptIn.optInCta')"
                 :loading="isOptingIn"
                 :disabled="!selectedAssetId || isOptingIn"

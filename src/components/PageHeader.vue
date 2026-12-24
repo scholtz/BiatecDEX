@@ -727,7 +727,7 @@ watch(locale, (newLocale) => {
   font-weight: 700;
 }
 .active-network-item .pi-check {
-  color: var(--p-primary-color, #14b8a6);
+  color: var(--p-primary-color);
 }
 
 /* Frosted, theme-aware menubar (replaces the old light-only bg-white/50) */
@@ -766,7 +766,7 @@ watch(locale, (newLocale) => {
   aspect-ratio: 187 / 135.1;
   height: 36px;
   margin: 5px;
-  background: var(--logo-color);
+  background: var(--brand);
   -webkit-mask: url('../assets/projects/biatec-emblem.svg') center / contain no-repeat;
   mask: url('../assets/projects/biatec-emblem.svg') center / contain no-repeat;
 }

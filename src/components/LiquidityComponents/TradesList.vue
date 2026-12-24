@@ -690,7 +690,7 @@ const handleRefresh = () => {
                     <a
                       v-if="row.txUrl"
                       :href="row.txUrl"
-                      class="text-blue-600 dark:text-blue-400 hover:underline"
+                      class="text-primary hover:underline"
                       target="_blank"
                       rel="noopener noreferrer"
                       :title="row.timestampTitle ?? row.timestampLabel"

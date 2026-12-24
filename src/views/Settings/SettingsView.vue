@@ -83,7 +83,7 @@ const isLocalnetActive = computed(
           class="settings-header bg-white/90 dark:bg-slate-800/80 backdrop-blur-sm border border-slate-200 dark:border-slate-700 rounded-xl px-6 py-5 shadow"
         >
           <h1 class="text-3xl font-bold tracking-tight flex items-center gap-3 header-title">
-            <i class="pi pi-cog text-blue-600"></i>
+            <i class="pi pi-cog text-primary"></i>
             <span>{{ t('views.settings.title') }}</span>
           </h1>
           <p class="mt-2 text-base leading-relaxed header-subtitle">
@@ -96,7 +96,7 @@ const isLocalnetActive = computed(
       <Card class="shadow-sm settings-card">
         <template #title>
           <div class="flex items-center gap-3">
-            <i class="pi pi-server text-green-600"></i>
+            <i class="pi pi-server text-primary"></i>
             <span>{{ t('views.settings.blockchain.title') }}</span>
             <Badge
               :value="currentNetwork.toUpperCase()"
@@ -124,7 +124,7 @@ const isLocalnetActive = computed(
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <Button
                   :outlined="!isMainnetActive"
-                  :severity="isMainnetActive ? 'success' : 'secondary'"
+                  :severity="isMainnetActive ? 'primary' : 'secondary'"
                   @click="setMainnet"
                   class="p-4 h-auto"
                 >
@@ -138,7 +138,7 @@ const isLocalnetActive = computed(
                 </Button>
                 <Button
                   :outlined="!isLocalnetActive"
-                  :severity="isLocalnetActive ? 'info' : 'secondary'"
+                  :severity="isLocalnetActive ? 'primary' : 'secondary'"
                   @click="setLocalnet"
                   class="p-4 h-auto"
                 >
@@ -237,7 +237,7 @@ const isLocalnetActive = computed(
       <Card class="shadow-sm settings-card">
         <template #title>
           <div class="flex items-center gap-3">
-            <i class="pi pi-chart-line text-blue-600"></i>
+            <i class="pi pi-chart-line text-primary"></i>
             <span>{{ t('views.settings.swap.title') }}</span>
           </div>
         </template>
@@ -400,15 +400,10 @@ const isLocalnetActive = computed(
 
 :deep(.p-fieldset-legend) {
   font-weight: 600;
-  color: #374151;
+  color: var(--text-muted);
   padding: 0.35rem 0.75rem;
-  background: rgba(255, 255, 255, 0.6);
+  background: var(--surface-panel);
   border-radius: 0.5rem;
-}
-
-:deep(.dark .p-fieldset-legend) {
-  color: #d1d5db;
-  background: rgba(31, 41, 55, 0.6);
 }
 
 /* Improve label readability */
@@ -418,17 +413,11 @@ label {
 
 /* Header readability enhancements */
 .settings-header .header-title {
-  color: #0f172a; /* slate-900 */
-}
-.dark .settings-header .header-title {
-  color: #f8fafc; /* slate-50 */
+  color: var(--text);
 }
 .settings-header .header-subtitle {
-  color: #334155; /* slate-700 */
+  color: var(--text-muted);
   max-width: 56ch;
-}
-.dark .settings-header .header-subtitle {
-  color: #cbd5e1; /* slate-300 */
 }
 .settings-header {
   transition:

@@ -1289,7 +1289,7 @@ onUnmounted(() => {
               stripedRows
               responsiveLayout="scroll"
               class="border border-surface-200 dark:border-surface-700 rounded-lg overflow-hidden"
-              :rowClass="(row) => (row.isSelected ? 'bg-blue-50 dark:bg-blue-900/30' : '')"
+              :rowClass="(row) => (row.isSelected ? 'bg-primary-100! dark:bg-primary-700/45!' : '')"
               sortMode="multiple"
             >
               <template #empty>
@@ -1319,7 +1319,7 @@ onUnmounted(() => {
                           :href="`${getScanExplorerBaseUrl(store.state.env)}/asset/${data.assetId}`"
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300 underline"
+                          class="text-primary hover:text-primary-emphasis underline"
                           v-tooltip.top="t('tooltips.tables.assetId')"
                           @click.stop
                         >
@@ -1538,7 +1538,6 @@ onUnmounted(() => {
                     <Button
                       icon="pi pi-plus-circle"
                       size="small"
-                      severity="success"
                       :title="t('views.liquidityProviderDashboard.actions.depositLiquidity')"
                       @click="onAddLiquidityForAsset(data.assetCode)"
                       :disabled="!selectedAssetCode || selectedAssetCode === data.assetCode"

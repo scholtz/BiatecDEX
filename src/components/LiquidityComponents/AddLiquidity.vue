@@ -64,6 +64,7 @@ import { algodForEnv } from '@/scripts/algo/algodForEnv'
 import algosdk from 'algosdk'
 import { AssetsService, hasKnownDecimals } from '@/service/AssetsService'
 import { useAnimationFrameCoalescedRef } from '@/composables/useAnimationFrameCoalescedRef'
+import { dexPrimary } from '@/presets/biatecDex'
 import { usePoolPairs } from '@/composables/usePoolPairs'
 import { useAVMAuthentication } from 'algorand-authentication-component-vue'
 import { useTransactionSigner } from '@/composables/useTransactionSigner'
@@ -125,6 +126,8 @@ interface IChartData {
   datasets: {
     label: string
     data: number[]
+    backgroundColor: string
+    borderColor: string
     borderWidth: number
     yAxisID: string
   }[]
@@ -2849,12 +2852,16 @@ const setChartData = () => {
       {
         label: store.state.pair.asset.name,
         data: state.distribution.asset1.map((n) => n.toNumber()),
+        backgroundColor: dexPrimary[500],
+        borderColor: dexPrimary[500],
         borderWidth: 1,
         yAxisID: 'y'
       },
       {
         label: store.state.pair.currency.name,
         data: state.distribution.asset2.map((n) => n.toNumber()),
+        backgroundColor: dexPrimary[300],
+        borderColor: dexPrimary[500],
         borderWidth: 1,
         yAxisID: 'y1'
       }

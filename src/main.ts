@@ -11,7 +11,7 @@ import PrimeVue from 'primevue/config'
 import ToastService from 'primevue/toastservice'
 import Ripple from 'primevue/ripple'
 import { Buffer } from 'buffer'
-import Aura from '@primeuix/themes/aura'
+import BiatecDex from '@/presets/biatecDex'
 import { BiatecChat } from '@biatec/chat-widget'
 import { WalletManagerPlugin } from '@txnlab/use-wallet-vue'
 import { networks, ALGORAND_MAINNET } from '@/scripts/algo/networks'
@@ -78,7 +78,7 @@ app.use(PrimeVue, {
   // PRIMEVUE_LICENSE GitHub secret (see .github/workflows + docker/Dockerfile).
   license: import.meta.env.PRIMEVUE_LICENSE,
   theme: {
-    preset: Aura,
+    preset: BiatecDex,
     options: {
       prefix: 'p',
       darkModeSelector: '.p-dark'

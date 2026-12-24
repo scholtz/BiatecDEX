@@ -118,14 +118,15 @@ const selectedBins = computed(() =>
 const isSelectedPool = (pool: FullConfigWithAmmStatus): boolean =>
   poolIsSelected(pool, selectedBins.value, store.state.liquidityLpFee)
 
+// `!`: PrimeVue's own row background is unlayered CSS and beats plain utilities.
 const rowClass = (pool: FullConfigWithAmmStatus): string => {
   if (isSelectedPool(pool)) {
-    return 'bg-emerald-100 dark:bg-emerald-900/40 shadow-[inset_4px_0_0_0_var(--color-emerald-500)]'
+    return 'bg-primary-100! dark:bg-primary-700/45! shadow-[inset_4px_0_0_0_var(--p-primary-500)]'
   }
   // Without a range selected the fee tier alone is highlighted; with one, only the pools Add
   // Liquidity really funds are (a fee-only match would suggest they are affected too).
   return !hasRangeSelection.value && isSelectedFee(pool)
-    ? 'bg-emerald-50 dark:bg-emerald-900/20'
+    ? 'bg-primary-50! dark:bg-primary-700/20!'
     : ''
 }
 
@@ -761,7 +762,7 @@ const getStakingLink = (appId: bigint): string => {
               target="_blank"
               rel="noopener noreferrer"
               :title="t('components.myLiquidity.columns.openInScan')"
-              class="text-blue-500 hover:text-blue-700 underline"
+              class="text-primary hover:text-primary-emphasis underline"
               :data-cy="`my-liquidity-app-link-${slotProps.data.appId.toString()}`"
             >
               {{ slotProps.data.appId.toString() }}
@@ -774,7 +775,7 @@ const getStakingLink = (appId: bigint): string => {
             <a
               :href="getStakingLink(slotProps.data.appId)"
               target="_blank"
-              class="text-blue-500 hover:text-blue-700 underline"
+              class="text-primary hover:text-primary-emphasis underline"
             >
               {{ t('components.myLiquidity.columns.stakingYield') }}
             </a>
