@@ -14,8 +14,8 @@
   --brand: #0ea371;
   --brand-strong: #0b8a60;
   --brand-soft: rgba(14, 163, 113, 0.12);
-  /* Logo wordmark fill (referenced by dex.svg) */
-  --primary-color: #0f3b53;
+  /* Single-color logo: the Biatec DEX palette's Mid on light, Tint on dark */
+  --logo-color: #4a1fa8;
 
   /* Page + ambient background */
   --page-bg: #eef2f6;
@@ -61,7 +61,7 @@
   --brand: #2dd4a7;
   --brand-strong: #14b88a;
   --brand-soft: rgba(45, 212, 167, 0.14);
-  --primary-color: #e6edf6;
+  --logo-color: #d9c8ff;
 
   --page-bg: #070b14;
   --ambient-1: #0a3247;
