@@ -731,9 +731,9 @@ onUnmounted(() => {
               :rowClass="
                 (row) =>
                   row.isFrom
-                    ? 'bg-primary-100! dark:bg-primary-700/45!'
+                    ? 'bg-primary-200! dark:bg-primary-700/45!'
                     : row.isTo
-                      ? 'bg-primary-50! dark:bg-primary-700/20!'
+                      ? 'bg-primary-100! dark:bg-primary-700/20!'
                       : ''
               "
               sortMode="multiple"

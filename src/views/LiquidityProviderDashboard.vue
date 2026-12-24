@@ -1289,7 +1289,7 @@ onUnmounted(() => {
               stripedRows
               responsiveLayout="scroll"
               class="border border-surface-200 dark:border-surface-700 rounded-lg overflow-hidden"
-              :rowClass="(row) => (row.isSelected ? 'bg-primary-100! dark:bg-primary-700/45!' : '')"
+              :rowClass="(row) => (row.isSelected ? 'bg-primary-200! dark:bg-primary-700/45!' : '')"
               sortMode="multiple"
             >
               <template #empty>

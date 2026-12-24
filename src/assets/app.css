@@ -260,6 +260,10 @@
   --aa-secondary-text: var(--p-button-secondary-color);
   --aa-dark-panel: rgba(31, 10, 77, 0.82);
 }
+/* The wallet list sits on that dark panel in both themes. */
+.aa-root .aa-wallet {
+  --aa-focus: var(--p-primary-200);
+}
 
 [data-biatec-chat-host] {
   --color-brand-primary: var(--p-primary-color);
